@@ -3,7 +3,16 @@
 // =========================================================
 import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
 import { getAnalytics } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-analytics.js";
-import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+import {
+  getAuth,
+  onAuthStateChanged,
+  signInAnonymously,
+  GoogleAuthProvider,
+  signInWithPopup,
+  createUserWithEmailAndPassword,
+  signInWithEmailAndPassword,
+  signOut
+} from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
 import { getFirestore, doc, setDoc, onSnapshot, collection } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 
 // Firebase設定（yotei-88e88）
@@ -21,7 +30,9 @@ let db = null;
 let auth = null;
 let currentUser = null;
 let isCloudEnabled = false;
+let unsubscribeUserDoc = null;
 let unsubscribeSchedules = null;
+let authMode = 'signup';
 
 // =========================================================
 // 日付・初期データ設定
@@ -141,60 +152,217 @@ async function initFirebaseSync(inviteParam) {
     db = getFirestore(app);
     auth = getAuth(app);
 
-    const cred = await signInAnonymously(auth);
-    currentUser = cred.user;
-    if (!currentUser) return;
+    onAuthStateChanged(auth, (user) => {
+      if (!user) {
+        currentUser = null;
+        isCloudEnabled = false;
+        if (unsubscribeUserDoc) unsubscribeUserDoc();
+        if (unsubscribeSchedules) unsubscribeSchedules();
+        openAuthScreen();
+        return;
+      }
 
-    isCloudEnabled = true;
+      currentUser = user;
+      isCloudEnabled = true;
+      closeAuthScreen();
+      updateDrawerAccountStatus(user);
 
-    // ユーザー設定＆参加ボード一覧を購読
-    const userDocRef = doc(db, 'users', currentUser.uid);
-    onSnapshot(userDocRef, (snap) => {
-      if (snap.exists()) {
-        const data = snap.data();
-        if (data.userProfile) {
-          userProfile = { ...userProfile, ...data.userProfile };
-        }
-        if (Array.isArray(data.boards) && data.boards.length > 0) {
-          boards = data.boards;
-          if (!boards.some(b => b.id === activeBoardId)) {
-            activeBoardId = boards[0].id;
+      // ユーザー設定＆参加ボード一覧を購読
+      if (unsubscribeUserDoc) unsubscribeUserDoc();
+      const userDocRef = doc(db, 'users', user.uid);
+      unsubscribeUserDoc = onSnapshot(userDocRef, (snap) => {
+        if (snap.exists()) {
+          const data = snap.data();
+          if (data.userProfile) {
+            userProfile = { ...userProfile, ...data.userProfile };
           }
+          if (Array.isArray(data.boards) && data.boards.length > 0) {
+            boards = data.boards;
+            if (!boards.some(b => b.id === activeBoardId)) {
+              activeBoardId = boards[0].id;
+            }
+          }
+          renderBoardHeaderBadges();
+          renderHomeView();
+          if (currentView === 'calendar') renderCalendarView();
+        } else {
+          // 新規登録時のニックネーム反映
+          const pendingName = sessionStorage.getItem('pending_nickname');
+          if (pendingName) {
+            userProfile.name = pendingName;
+            syncProfileNameIntoBoards(pendingName);
+            sessionStorage.removeItem('pending_nickname');
+          } else if (user.displayName && userProfile.name === 'あなた') {
+            userProfile.name = user.displayName;
+            syncProfileNameIntoBoards(user.displayName);
+          }
+          saveUserSettingsToCloud();
         }
-        renderBoardHeaderBadges();
-        renderHomeView();
-        if (currentView === 'calendar') renderCalendarView();
-      } else {
-        saveUserSettingsToCloud();
-      }
 
-      if (inviteParam) {
-        document.getElementById('joinCodeInput').value = inviteParam;
-        handleJoinByCode();
-        window.history.replaceState({}, document.title, window.location.pathname);
-      }
-    });
-
-    // 共有スケジュールコレクションをリアルタイム購読
-    const schedulesColRef = collection(db, 'schedules');
-    unsubscribeSchedules = onSnapshot(schedulesColRef, (snapshot) => {
-      const items = [];
-      snapshot.forEach(docSnap => {
-        const data = docSnap.data();
-        if (data && !data._deleted) {
-          items.push(data);
+        if (inviteParam) {
+          const joinInp = document.getElementById('joinCodeInput');
+          if (joinInp) {
+            joinInp.value = inviteParam;
+            handleJoinByCode();
+          }
+          window.history.replaceState({}, document.title, window.location.pathname);
         }
       });
-      schedules = items;
-      renderHomeView();
-      if (currentView === 'calendar') renderCalendarView();
-      if (!document.getElementById('aggregatedModal').classList.contains('hidden')) {
-        renderAggregatedContent();
-      }
+
+      // 共有スケジュールコレクションをリアルタイム購読
+      if (unsubscribeSchedules) unsubscribeSchedules();
+      const schedulesColRef = collection(db, 'schedules');
+      unsubscribeSchedules = onSnapshot(schedulesColRef, (snapshot) => {
+        const items = [];
+        snapshot.forEach(docSnap => {
+          const data = docSnap.data();
+          if (data && !data._deleted) {
+            items.push(data);
+          }
+        });
+        schedules = items;
+        renderHomeView();
+        if (currentView === 'calendar') renderCalendarView();
+        if (!document.getElementById('aggregatedModal').classList.contains('hidden')) {
+          renderAggregatedContent();
+        }
+      });
     });
   } catch (err) {
     console.error('Firebase initialization failed:', err);
     isCloudEnabled = false;
+  }
+}
+
+// =========================================================
+// アカウント登録・ログイン・ログアウト処理
+// =========================================================
+function openAuthScreen() {
+  const el = document.getElementById('authScreen');
+  if (el) el.classList.remove('hidden');
+  const errEl = document.getElementById('authErrorMsg');
+  if (errEl) errEl.classList.add('hidden');
+}
+
+function closeAuthScreen() {
+  const el = document.getElementById('authScreen');
+  if (el) el.classList.add('hidden');
+}
+
+function switchAuthMode(mode) {
+  authMode = mode;
+  const signupBtn = document.getElementById('authTabSignupBtn');
+  const loginBtn = document.getElementById('authTabLoginBtn');
+  const nickField = document.getElementById('authNicknameField');
+  const submitBtn = document.getElementById('authSubmitBtn');
+  const errEl = document.getElementById('authErrorMsg');
+  if (errEl) errEl.classList.add('hidden');
+
+  if (mode === 'signup') {
+    signupBtn.className = 'py-1.5 rounded-lg text-xs font-bold bg-white text-slate-800 shadow-2xs transition';
+    loginBtn.className = 'py-1.5 rounded-lg text-xs font-bold text-slate-500 hover:text-slate-800 transition';
+    nickField.classList.remove('hidden');
+    submitBtn.textContent = '新規アカウントを作成して始める';
+  } else {
+    loginBtn.className = 'py-1.5 rounded-lg text-xs font-bold bg-white text-slate-800 shadow-2xs transition';
+    signupBtn.className = 'py-1.5 rounded-lg text-xs font-bold text-slate-500 hover:text-slate-800 transition';
+    nickField.classList.add('hidden');
+    submitBtn.textContent = 'ログインして始める';
+  }
+}
+
+function showAuthError(err) {
+  const errEl = document.getElementById('authErrorMsg');
+  if (!errEl) return;
+  const code = err?.code || '';
+  let msg = '認証に失敗しました。入力内容をご確認ください。';
+  if (code === 'auth/email-already-in-use') msg = 'このメールアドレスは既に登録されています。「ログイン」タブをお試しください。';
+  else if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') msg = 'メールアドレスまたはパスワードが正しくありません。';
+  else if (code === 'auth/weak-password') msg = 'パスワードは6文字以上で設定してください。';
+  else if (code === 'auth/operation-not-allowed') msg = 'Firebase Console側でこのログイン方法を有効にしてください。';
+  errEl.textContent = msg;
+  errEl.classList.remove('hidden');
+}
+
+async function loginWithGoogle() {
+  if (!auth) return;
+  try {
+    const provider = new GoogleAuthProvider();
+    await signInWithPopup(auth, provider);
+    showToast('Googleアカウントでログインしました！');
+  } catch (err) {
+    console.error(err);
+    showAuthError(err);
+  }
+}
+
+async function handleEmailAuthSubmit(event) {
+  event.preventDefault();
+  if (!auth) return;
+
+  const email = document.getElementById('authEmailInput').value.trim();
+  const password = document.getElementById('authPasswordInput').value;
+  const nickname = document.getElementById('authNicknameInput').value.trim();
+
+  try {
+    if (authMode === 'signup') {
+      if (nickname) {
+        sessionStorage.setItem('pending_nickname', nickname);
+      }
+      await createUserWithEmailAndPassword(auth, email, password);
+      showToast('アカウント登録が完了しました！');
+    } else {
+      await signInWithEmailAndPassword(auth, email, password);
+      showToast('ログインしました！');
+    }
+  } catch (err) {
+    console.error(err);
+    showAuthError(err);
+  }
+}
+
+async function continueAsGuest() {
+  if (!auth) {
+    closeAuthScreen();
+    return;
+  }
+  try {
+    await signInAnonymously(auth);
+    showToast('ゲストとして開始しました');
+  } catch (err) {
+    console.error(err);
+    showAuthError(err);
+  }
+}
+
+function updateDrawerAccountStatus(user) {
+  const statusEl = document.getElementById('drawerAccountStatusLabel');
+  const btnEl = document.getElementById('drawerAccountActionBtn');
+  if (!statusEl || !btnEl) return;
+
+  if (!user || user.isAnonymous) {
+    statusEl.textContent = 'ゲスト利用中（端末限定）';
+    btnEl.textContent = '本登録 / ログイン';
+  } else {
+    statusEl.textContent = user.email || user.displayName || 'ログイン済み';
+    btnEl.textContent = 'ログアウト';
+  }
+}
+
+async function handleAccountActionFromDrawer() {
+  closeBoardDrawer();
+  if (!auth) {
+    openAuthScreen();
+    return;
+  }
+  if (currentUser && !currentUser.isAnonymous) {
+    await signOut(auth);
+    boards = JSON.parse(JSON.stringify(INITIAL_BOARDS));
+    schedules = [];
+    userProfile = { name: 'あなた', bio: '全ボード共通プロフィール', emoji: '', color: 'bg-amber-500', imageUrl: '' };
+    showToast('ログアウトしました');
+  } else {
+    openAuthScreen();
   }
 }
 
@@ -1715,6 +1883,13 @@ window.addEventListener('pointercancel', endBoardLongPress);
 
 // HTMLのinlineイベントハンドラからモジュール関数を参照できるよう公開
 Object.assign(window, {
+  openAuthScreen,
+  closeAuthScreen,
+  switchAuthMode,
+  loginWithGoogle,
+  handleEmailAuthSubmit,
+  continueAsGuest,
+  handleAccountActionFromDrawer,
   openBoardDrawer,
   closeBoardDrawer,
   startBoardLongPress,
