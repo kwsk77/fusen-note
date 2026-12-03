@@ -1,0 +1,1677 @@
+// =========================================================
+// FUSEN NOTE - メインアプリケーションロジック (app.js)
+// =========================================================
+import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+import { getAnalytics } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-analytics.js";
+import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+import { getFirestore, doc, setDoc, onSnapshot, collection } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+// Firebase設定（yotei-88e88）
+const firebaseConfig = {
+  apiKey: "AIzaSyDkS9VfMaVfyrZ5P5TJLK732TOI5M1DuJw",
+  authDomain: "yotei-88e88.firebaseapp.com",
+  projectId: "yotei-88e88",
+  storageBucket: "yotei-88e88.firebasestorage.app",
+  messagingSenderId: "61218783072",
+  appId: "1:61218783072:web:bd22820cd3ad0867ac6805",
+  measurementId: "G-G5MQ63EK27"
+};
+
+let db = null;
+let auth = null;
+let currentUser = null;
+let isCloudEnabled = false;
+let unsubscribeSchedules = null;
+
+// =========================================================
+// 日付・初期データ設定
+// =========================================================
+function getTodayDateStr() {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+const TODAY_STR = getTodayDateStr();
+
+let userProfile = {
+  name: 'あなた',
+  bio: '全ボード共通プロフィール',
+  emoji: '',
+  color: 'bg-amber-500',
+  imageUrl: ''
+};
+
+const INITIAL_BOARDS = [
+  {
+    id: 'board_personal',
+    name: '自分用',
+    description: '個人の予定・買い物・メモ（非共有）',
+    icon: '👤',
+    isPersonal: true,
+    inviteCode: 'SELF-0001',
+    members: [
+      { id: 'p1', name: 'あなた', role: '自分専用', color: 'bg-amber-500', online: true, isMe: true }
+    ]
+  },
+  {
+    id: 'board_family',
+    name: '家族',
+    description: '家事の担当・ゴミ出し・ペット',
+    icon: '🏠',
+    inviteCode: 'FAM-8429',
+    members: [
+      { id: 'f1', name: 'あなた', role: 'オーナー', color: 'bg-amber-500', online: true, isMe: true },
+      { id: 'f2', name: 'ママ', role: 'メンバー', color: 'bg-pink-500', online: true, isMe: false },
+      { id: 'f3', name: 'パパ', role: 'メンバー', color: 'bg-sky-500', online: false, isMe: false }
+    ]
+  },
+  {
+    id: 'board_club',
+    name: '部活',
+    description: 'カギ閉め担当・部室掃除・備品',
+    icon: '🏀',
+    inviteCode: 'CLUB-3910',
+    members: [
+      { id: 'c1', name: 'あなた', role: 'オーナー', color: 'bg-amber-500', online: true, isMe: true },
+      { id: 'c2', name: '佐藤（部長）', role: 'メンバー', color: 'bg-emerald-500', online: true, isMe: false },
+      { id: 'c3', name: '田中', role: 'メンバー', color: 'bg-indigo-500', online: false, isMe: false }
+    ]
+  },
+  {
+    id: 'board_committee',
+    name: '委員会',
+    description: 'カギ閉め・朝の放送・資料発表',
+    icon: '📋',
+    inviteCode: 'COMM-5104',
+    members: [
+      { id: 'm1', name: 'あなた', role: 'オーナー', color: 'bg-amber-500', online: true, isMe: true },
+      { id: 'm2', name: '鈴木（委員長）', role: 'メンバー', color: 'bg-violet-500', online: true, isMe: false },
+      { id: 'm3', name: '高橋', role: 'メンバー', color: 'bg-teal-500', online: true, isMe: false }
+    ]
+  }
+];
+
+let boards = [];
+let schedules = [];
+let activeBoardId = 'board_personal';
+let currentView = 'home';
+let currentCalYear = new Date().getFullYear();
+let currentCalMonth = new Date().getMonth();
+let activeTaskCheckScheduleId = null;
+let draftTasks = [];
+let draftProfileState = { emoji: '', color: 'bg-amber-500', imageUrl: '' };
+let aggregatedFilter = 'mine';
+
+// 長押しドラッグ並び替え用ステート
+let dragBoardIndex = null;
+let longPressTimer = null;
+let isDraggingBoard = false;
+
+// =========================================================
+// 初期化・Firebaseリアルタイム同期
+// =========================================================
+async function initApp() {
+  document.getElementById('headerDateLabel').textContent = formatDisplayDate(TODAY_STR);
+  boards = JSON.parse(JSON.stringify(INITIAL_BOARDS));
+  syncProfileNameIntoBoards(userProfile.name);
+
+  renderBoardHeaderBadges();
+  renderHomeView();
+  renderCalendarView();
+
+  // URLパラメータの招待コード自動参加チェック (?invite=XXXX-0000)
+  const urlParams = new URLSearchParams(window.location.search);
+  const inviteParam = urlParams.get('invite');
+
+  await initFirebaseSync(inviteParam);
+}
+
+async function initFirebaseSync(inviteParam) {
+  try {
+    if (!firebaseConfig.apiKey || firebaseConfig.apiKey === 'YOUR_API_KEY') {
+      console.info('Firebase設定が未入力のためローカルモードで動作します');
+      return;
+    }
+
+    const app = initializeApp(firebaseConfig);
+    getAnalytics(app);
+    db = getFirestore(app);
+    auth = getAuth(app);
+
+    const cred = await signInAnonymously(auth);
+    currentUser = cred.user;
+    if (!currentUser) return;
+
+    isCloudEnabled = true;
+
+    // ユーザー設定＆参加ボード一覧を購読
+    const userDocRef = doc(db, 'users', currentUser.uid);
+    onSnapshot(userDocRef, (snap) => {
+      if (snap.exists()) {
+        const data = snap.data();
+        if (data.userProfile) {
+          userProfile = { ...userProfile, ...data.userProfile };
+        }
+        if (Array.isArray(data.boards) && data.boards.length > 0) {
+          boards = data.boards;
+          if (!boards.some(b => b.id === activeBoardId)) {
+            activeBoardId = boards[0].id;
+          }
+        }
+        renderBoardHeaderBadges();
+        renderHomeView();
+        if (currentView === 'calendar') renderCalendarView();
+      } else {
+        saveUserSettingsToCloud();
+      }
+
+      if (inviteParam) {
+        document.getElementById('joinCodeInput').value = inviteParam;
+        handleJoinByCode();
+        window.history.replaceState({}, document.title, window.location.pathname);
+      }
+    });
+
+    // 共有スケジュールコレクションをリアルタイム購読
+    const schedulesColRef = collection(db, 'schedules');
+    unsubscribeSchedules = onSnapshot(schedulesColRef, (snapshot) => {
+      const items = [];
+      snapshot.forEach(docSnap => {
+        const data = docSnap.data();
+        if (data && !data._deleted) {
+          items.push(data);
+        }
+      });
+      schedules = items;
+      renderHomeView();
+      if (currentView === 'calendar') renderCalendarView();
+      if (!document.getElementById('aggregatedModal').classList.contains('hidden')) {
+        renderAggregatedContent();
+      }
+    });
+  } catch (err) {
+    console.error('Firebase initialization failed:', err);
+    isCloudEnabled = false;
+  }
+}
+
+async function saveUserSettingsToCloud() {
+  if (!isCloudEnabled || !db || !currentUser) return;
+  try {
+    const userDocRef = doc(db, 'users', currentUser.uid);
+    await setDoc(userDocRef, { userProfile, boards }, { merge: true });
+  } catch (e) {
+    console.error('Failed to save user settings:', e);
+  }
+}
+
+async function saveSingleScheduleToCloud(item) {
+  if (!isCloudEnabled || !db || !currentUser) return;
+  try {
+    const docRef = doc(db, 'schedules', item.id);
+    await setDoc(docRef, item);
+  } catch (e) {
+    console.error('Failed to save schedule:', e);
+  }
+}
+
+async function deleteSingleScheduleFromCloud(scheduleId) {
+  if (!isCloudEnabled || !db || !currentUser) return;
+  try {
+    const docRef = doc(db, 'schedules', scheduleId);
+    await setDoc(docRef, { id: scheduleId, _deleted: true });
+  } catch (e) {
+    console.error('Failed to delete schedule:', e);
+  }
+}
+
+function saveSchedules() {
+  schedules.forEach(item => saveSingleScheduleToCloud(item));
+}
+
+function getActiveBoard() {
+  return boards.find(b => b.id === activeBoardId) || boards[0];
+}
+
+function getBoardSchedules() {
+  return schedules.filter(s => s.boardId === activeBoardId);
+}
+
+function getCurrentUserName() {
+  return (userProfile.name || 'あなた').trim() || 'あなた';
+}
+
+function syncProfileNameIntoBoards(newName) {
+  const oldMeNames = new Set(['あなた']);
+  boards.forEach(b => {
+    b.members.forEach(m => {
+      if (m.isMe) {
+        oldMeNames.add(m.name);
+        m.name = newName;
+        m.color = userProfile.color || m.color;
+      }
+    });
+  });
+  schedules.forEach(s => {
+    if (oldMeNames.has(s.createdBy)) s.createdBy = newName;
+    if (oldMeNames.has(s.assignee)) s.assignee = newName;
+  });
+}
+
+// =========================================================
+// ユーティリティ関数
+// =========================================================
+const WEEKDAYS_JP = ['日', '月', '火', '水', '木', '金', '土'];
+
+function formatDisplayDate(dateStr) {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const dt = new Date(y, m - 1, d);
+  return `${y}/${m}/${d} (${WEEKDAYS_JP[dt.getDay()]})`;
+}
+
+function formatShortMonthDay(dateStr) {
+  const [, m, d] = dateStr.split('-').map(Number);
+  return `${m}月${d}日`;
+}
+
+function addDaysToDateStr(dateStr, days) {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const dt = new Date(y, m - 1, d);
+  dt.setDate(dt.getDate() + days);
+  const ny = dt.getFullYear();
+  const nm = String(dt.getMonth() + 1).padStart(2, '0');
+  const nd = String(dt.getDate()).padStart(2, '0');
+  return `${ny}-${nm}-${nd}`;
+}
+
+function escapeHtml(str) {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function getNoteColorClass(color) {
+  const map = {
+    yellow: 'note-yellow',
+    blue: 'note-blue',
+    pink: 'note-pink',
+    green: 'note-green'
+  };
+  return map[color] || 'note-blue';
+}
+
+function getCalendarPillClass(color) {
+  const map = {
+    yellow: 'bg-[#fef08a]/85 text-amber-950 border-amber-300/70',
+    blue: 'bg-[#dbeafe] text-slate-800 border-blue-200',
+    pink: 'bg-[#fce7f3] text-pink-950 border-pink-200',
+    green: 'bg-[#dcfce7] text-emerald-950 border-emerald-200'
+  };
+  return map[color] || 'bg-[#dbeafe] text-slate-800 border-blue-200';
+}
+
+function applyAvatarElement(el, profileObj) {
+  if (!el) return;
+  el.className = el.className.replace(/\bbg-\S+/g, '').trim();
+  el.classList.add(profileObj.color || 'bg-amber-500');
+
+  if (profileObj.imageUrl) {
+    el.innerHTML = `<img src="${escapeHtml(profileObj.imageUrl)}" alt="アイコン" class="w-full h-full object-cover" onerror="this.remove();" />`;
+  } else if (profileObj.emoji) {
+    el.textContent = profileObj.emoji;
+  } else {
+    const initial = (profileObj.name || 'あ').slice(0, 1);
+    el.textContent = initial;
+  }
+}
+
+let toastTimer = null;
+function showToast(message) {
+  const toast = document.getElementById('toast');
+  if (!toast) return;
+  document.getElementById('toastMessage').textContent = message;
+  toast.classList.remove('opacity-0');
+  toast.classList.add('opacity-100');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    toast.classList.remove('opacity-100');
+    toast.classList.add('opacity-0');
+  }, 2400);
+}
+
+// =========================================================
+// ヘッダー＆ボード情報描画
+// =========================================================
+function renderBoardHeaderBadges() {
+  const board = getActiveBoard();
+  if (!board) return;
+
+  document.getElementById('headerBoardName').textContent = board.name;
+  document.getElementById('headerShareCount').textContent = board.isPersonal ? '(個人)' : `(${board.members.length}人)`;
+
+  const subtitleEl = document.getElementById('homeBoardSubtitle');
+  if (subtitleEl) {
+    subtitleEl.textContent = `${board.icon || '📌'} ${board.name}${board.description ? `（${board.description}）` : ''}`;
+  }
+
+  const footerEl = document.getElementById('footerShareInfo');
+  if (footerEl) {
+    if (board.isPersonal) {
+      footerEl.textContent = `${board.name}: 自分だけのプライベートメモ`;
+    } else {
+      const names = board.members.map(m => m.name).join('・');
+      footerEl.textContent = `${board.name} 共有中: ${names}`;
+    }
+  }
+}
+
+// =========================================================
+// 画面切り替え（ホーム ⇔ カレンダー）
+// =========================================================
+function switchView(viewName) {
+  currentView = viewName;
+  const homeView = document.getElementById('homeView');
+  const calendarView = document.getElementById('calendarView');
+
+  if (viewName === 'calendar') {
+    homeView.classList.add('hidden');
+    calendarView.classList.remove('hidden');
+    renderCalendarView();
+  } else {
+    calendarView.classList.add('hidden');
+    homeView.classList.remove('hidden');
+    renderHomeView();
+  }
+}
+
+function toggleCalendarView() {
+  switchView(currentView === 'home' ? 'calendar' : 'home');
+}
+
+// =========================================================
+// VIEW A: ホーム画面の描画
+// =========================================================
+function renderHomeView() {
+  const boardSchedules = getBoardSchedules();
+  const todayContainer = document.getElementById('todayStickyList');
+  const todayItems = boardSchedules.filter(s => s.date === TODAY_STR);
+
+  if (todayItems.length === 0) {
+    todayContainer.innerHTML = `
+      <div class="rounded-2xl border border-dashed border-slate-300/90 bg-white/60 p-6 text-center">
+        <p class="text-sm font-medium text-slate-500">今日の付箋はまだありません</p>
+        <p class="text-xs text-slate-400 mt-1">右上の「+追加」から予定やタスクを貼れます</p>
+      </div>
+    `;
+  } else {
+    todayContainer.innerHTML = todayItems.map(item => {
+      const validTasks = (item.tasks || []).filter(t => t.text && t.text.trim() !== '');
+      const doneCount = validTasks.filter(t => t.done).length;
+      const taskBadge = validTasks.length > 0
+        ? `<span class="text-[11px] font-medium text-slate-500 bg-white/70 px-2 py-0.5 rounded-full">${doneCount}/${validTasks.length} 完了</span>`
+        : '';
+
+      const assigneeBadge = item.assignee
+        ? `<span class="text-[11px] font-bold text-slate-700 bg-white/75 px-2 py-0.5 rounded-full">👤 担当：${escapeHtml(item.assignee)}</span>`
+        : '';
+
+      const creatorBadge = item.createdBy
+        ? `<span class="text-[10px] text-slate-500/90">追加：${escapeHtml(item.createdBy)}</span>`
+        : '';
+
+      return `
+        <div
+          onclick="openTaskCheckModal('${item.id}')"
+          class="sticky-note ${getNoteColorClass(item.color)} px-5 py-4 flex items-center justify-between gap-3 cursor-pointer select-none"
+        >
+          <div class="flex-1 min-w-0">
+            <div class="flex items-center gap-2 flex-wrap">
+              <span class="text-[20px] font-bold text-slate-700 tracking-tight truncate">${escapeHtml(item.title)}</span>
+              ${taskBadge}
+            </div>
+            <div class="flex items-center gap-2 flex-wrap mt-1.5">
+              ${assigneeBadge}
+              ${creatorBadge}
+            </div>
+          </div>
+
+          <div
+            class="w-12 h-12 rounded-full flex items-center justify-center font-bold text-lg shrink-0 select-none ${
+              item.isDone ? 'stamp-active' : 'stamp-inactive'
+            }"
+          >
+            済
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  // 今後の予定リスト（直近5件・閲覧専用）
+  const upcomingContainer = document.getElementById('upcomingList');
+  const upcomingItems = boardSchedules
+    .filter(s => s.date > TODAY_STR)
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .slice(0, 5);
+
+  if (upcomingItems.length === 0) {
+    upcomingContainer.innerHTML = `
+      <div class="py-8 text-center text-xs text-slate-400">
+        今後の予定はありません
+      </div>
+    `;
+  } else {
+    upcomingContainer.innerHTML = upcomingItems.map(item => `
+      <div class="py-3.5 first:pt-1 last:pb-1 select-none">
+        <div class="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-200/90">
+          <span class="text-[15px] font-bold text-slate-700 tracking-wide">${formatShortMonthDay(item.date)}</span>
+          <div class="flex items-center gap-2 text-[11px]">
+            ${item.assignee ? `<span class="font-bold text-slate-600 bg-slate-100 px-2 py-0.5 rounded-full">担当：${escapeHtml(item.assignee)}</span>` : ''}
+            ${item.createdBy ? `<span class="text-slate-400">追加：${escapeHtml(item.createdBy)}</span>` : ''}
+          </div>
+        </div>
+        <div class="pt-2 flex items-center justify-between gap-2">
+          <span class="text-[14px] text-slate-600 font-medium">${escapeHtml(item.title)}</span>
+          ${item.repeatRule ? `<span class="text-[10px] text-slate-400 bg-slate-100 px-2 py-0.5 rounded-full">${escapeHtml(item.repeatRule)}</span>` : ''}
+        </div>
+      </div>
+    `).join('');
+  }
+}
+
+// =========================================================
+// ハンバーガーメニュー（ボード切り替え・長押し並び替え・作成）
+// =========================================================
+function openBoardDrawer() {
+  document.getElementById('drawerUserName').textContent = getCurrentUserName();
+  document.getElementById('drawerUserBio').textContent = userProfile.bio || '全ボード共通プロフィール';
+  applyAvatarElement(document.getElementById('drawerUserAvatar'), userProfile);
+  renderBoardDrawerList();
+  document.getElementById('boardDrawer').classList.remove('hidden');
+}
+
+function closeBoardDrawer(event) {
+  if (event && event.target !== event.currentTarget) return;
+  cancelBoardLongPress();
+  document.getElementById('boardDrawer').classList.add('hidden');
+}
+
+function startBoardLongPress(index, event) {
+  if (event.button !== undefined && event.button !== 0) return;
+  cancelBoardLongPress();
+
+  longPressTimer = setTimeout(() => {
+    isDraggingBoard = true;
+    dragBoardIndex = index;
+    if (navigator.vibrate) navigator.vibrate(25);
+    renderBoardDrawerList();
+    showToast('上下に動かして並び替えできます');
+  }, 280);
+}
+
+function handleBoardPointerMove(event) {
+  if (!isDraggingBoard || dragBoardIndex === null) return;
+  event.preventDefault();
+
+  const clientY = event.touches ? event.touches[0].clientY : event.clientY;
+  const container = document.getElementById('boardListContainer');
+  const items = Array.from(container.querySelectorAll('[data-board-index]'));
+
+  for (const el of items) {
+    const rect = el.getBoundingClientRect();
+    const midY = rect.top + rect.height / 2;
+    const hoverIdx = Number(el.dataset.boardIndex);
+
+    if (hoverIdx !== dragBoardIndex) {
+      if ((dragBoardIndex < hoverIdx && clientY > midY) || (dragBoardIndex > hoverIdx && clientY < midY)) {
+        const moved = boards.splice(dragBoardIndex, 1)[0];
+        boards.splice(hoverIdx, 0, moved);
+        dragBoardIndex = hoverIdx;
+        renderBoardDrawerList();
+        break;
+      }
+    }
+  }
+}
+
+function endBoardLongPress() {
+  if (isDraggingBoard) {
+    isDraggingBoard = false;
+    dragBoardIndex = null;
+    saveUserSettingsToCloud();
+    renderBoardDrawerList();
+  }
+  cancelBoardLongPress();
+}
+
+function cancelBoardLongPress() {
+  if (longPressTimer) {
+    clearTimeout(longPressTimer);
+    longPressTimer = null;
+  }
+}
+
+function handleBoardCardClick(boardId) {
+  if (isDraggingBoard) return;
+  selectBoard(boardId);
+}
+
+function renderBoardDrawerList() {
+  const container = document.getElementById('boardListContainer');
+  container.innerHTML = boards.map((board, idx) => {
+    const isSelected = board.id === activeBoardId;
+    const isDragging = isDraggingBoard && dragBoardIndex === idx;
+    const count = schedules.filter(s => s.boardId === board.id && s.date === TODAY_STR).length;
+    const memberLabel = board.isPersonal ? '個人用' : `${board.members.length}人`;
+
+    return `
+      <div
+        data-board-index="${idx}"
+        onpointerdown="startBoardLongPress(${idx}, event)"
+        onclick="handleBoardCardClick('${board.id}')"
+        class="w-full text-left p-3 rounded-2xl border transition-all flex items-center justify-between gap-2 cursor-pointer select-none touch-none ${
+          isDragging
+            ? 'board-dragging'
+            : isSelected
+              ? 'bg-amber-50/90 border-amber-400 shadow-xs'
+              : 'bg-white hover:bg-slate-50 border-slate-200/80'
+        }"
+      >
+        <div class="flex items-center gap-2.5 min-w-0 flex-1 pointer-events-none">
+          <span class="w-8 h-8 rounded-xl bg-white border border-slate-200/80 flex items-center justify-center text-base shrink-0">${board.icon || '📌'}</span>
+          <div class="min-w-0 flex-1">
+            <div class="flex items-center gap-1.5">
+              <span class="text-sm font-bold text-slate-800 truncate">${escapeHtml(board.name)}</span>
+              <span class="text-[10px] font-medium text-slate-400 shrink-0">(${memberLabel})</span>
+            </div>
+            <p class="text-[11px] text-slate-500 truncate">${escapeHtml(board.description || '共有メモボード')}</p>
+          </div>
+        </div>
+
+        <div class="flex items-center gap-1.5 shrink-0 pointer-events-none">
+          ${count > 0 ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-sky-100 text-sky-700">今日 ${count}</span>` : ''}
+          <span class="text-slate-300 text-xs font-bold tracking-tighter">⋮⋮</span>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+function selectBoard(boardId) {
+  activeBoardId = boardId;
+  renderBoardHeaderBadges();
+  if (currentView === 'calendar') {
+    renderCalendarView();
+  } else {
+    renderHomeView();
+  }
+  closeBoardDrawer();
+  const board = getActiveBoard();
+  showToast(`「${board.name}」ボードに切り替えました`);
+}
+
+function createNewBoard() {
+  const nameInput = document.getElementById('newBoardNameInput');
+  const descInput = document.getElementById('newBoardDescInput');
+  const name = nameInput.value.trim();
+  const desc = descInput.value.trim();
+
+  if (!name) {
+    showToast('ボード名を入力してください');
+    return;
+  }
+
+  const code = 'GRP-' + Math.floor(1000 + Math.random() * 9000);
+  const newBoard = {
+    id: 'board_' + Date.now(),
+    name,
+    description: desc || '共有スケジュール',
+    icon: '📝',
+    inviteCode: code,
+    members: [
+      {
+        id: 'me_' + Date.now(),
+        name: getCurrentUserName(),
+        role: 'オーナー',
+        color: userProfile.color || 'bg-amber-500',
+        online: true,
+        isMe: true
+      }
+    ]
+  };
+
+  boards.push(newBoard);
+  saveUserSettingsToCloud();
+  nameInput.value = '';
+  descInput.value = '';
+  selectBoard(newBoard.id);
+}
+
+// =========================================================
+// 自分の登録データ（プロフィール編集モーダル）
+// =========================================================
+function openProfileModal() {
+  draftProfileState = {
+    emoji: userProfile.emoji || '',
+    color: userProfile.color || 'bg-amber-500',
+    imageUrl: userProfile.imageUrl || ''
+  };
+
+  document.getElementById('profileNameInput').value = userProfile.name || 'あなた';
+  document.getElementById('profileBioInput').value = userProfile.bio || '';
+  document.getElementById('profileImageFileInput').value = '';
+  updateProfilePreview();
+  document.getElementById('profileModal').classList.remove('hidden');
+}
+
+function closeProfileModal(event) {
+  if (event && event.target !== event.currentTarget) return;
+  document.getElementById('profileModal').classList.add('hidden');
+}
+
+function handleProfileImageUpload(event) {
+  const file = event.target.files?.[0];
+  if (!file) return;
+  const objectUrl = URL.createObjectURL(file);
+  draftProfileState.imageUrl = objectUrl;
+  updateProfilePreview();
+}
+
+function clearProfileImage() {
+  draftProfileState.imageUrl = '';
+  document.getElementById('profileImageFileInput').value = '';
+  updateProfilePreview();
+}
+
+function selectProfileEmoji(emoji) {
+  draftProfileState.emoji = emoji;
+  draftProfileState.imageUrl = '';
+  updateProfilePreview();
+}
+
+function selectProfileColor(colorClass) {
+  draftProfileState.color = colorClass;
+  updateProfilePreview();
+}
+
+function updateProfilePreview() {
+  const previewEl = document.getElementById('profilePreviewAvatar');
+  const clearBtn = document.getElementById('clearProfileImageBtn');
+  const tempName = document.getElementById('profileNameInput').value.trim() || 'あなた';
+
+  applyAvatarElement(previewEl, {
+    name: tempName,
+    emoji: draftProfileState.emoji,
+    color: draftProfileState.color,
+    imageUrl: draftProfileState.imageUrl
+  });
+
+  if (draftProfileState.imageUrl) {
+    clearBtn.classList.remove('hidden');
+  } else {
+    clearBtn.classList.add('hidden');
+  }
+}
+
+function saveUserProfile(event) {
+  event.preventDefault();
+  const newName = document.getElementById('profileNameInput').value.trim() || 'あなた';
+  const newBio = document.getElementById('profileBioInput').value.trim();
+
+  userProfile = {
+    name: newName,
+    bio: newBio || '全ボード共通プロフィール',
+    emoji: draftProfileState.emoji,
+    color: draftProfileState.color,
+    imageUrl: draftProfileState.imageUrl
+  };
+
+  syncProfileNameIntoBoards(newName);
+  saveUserSettingsToCloud();
+  saveSchedules();
+
+  renderBoardHeaderBadges();
+  renderHomeView();
+  renderCalendarView();
+
+  if (!document.getElementById('boardDrawer').classList.contains('hidden')) {
+    document.getElementById('drawerUserName').textContent = getCurrentUserName();
+    document.getElementById('drawerUserBio').textContent = userProfile.bio;
+    applyAvatarElement(document.getElementById('drawerUserAvatar'), userProfile);
+    renderBoardDrawerList();
+  }
+
+  closeProfileModal();
+  showToast('登録データを更新しました');
+}
+
+// =========================================================
+// マイ予定まとめ（グループ別集約ビュー）
+// =========================================================
+function openAggregatedModal() {
+  closeBoardDrawer();
+  const meName = getCurrentUserName();
+  document.getElementById('aggUserName').textContent = meName;
+  applyAvatarElement(document.getElementById('aggUserAvatar'), userProfile);
+  renderAggregatedContent();
+  document.getElementById('aggregatedModal').classList.remove('hidden');
+}
+
+function closeAggregatedModal(event) {
+  if (event && event.target !== event.currentTarget) return;
+  document.getElementById('aggregatedModal').classList.add('hidden');
+}
+
+function setAggregatedFilter(mode) {
+  aggregatedFilter = mode;
+  const mineBtn = document.getElementById('aggFilterMineBtn');
+  const allBtn = document.getElementById('aggFilterAllBtn');
+
+  if (mode === 'mine') {
+    mineBtn.className = 'py-1.5 px-2.5 rounded-lg text-xs font-bold bg-white text-slate-800 shadow-2xs transition';
+    allBtn.className = 'py-1.5 px-2.5 rounded-lg text-xs font-bold text-slate-500 hover:text-slate-800 transition';
+  } else {
+    allBtn.className = 'py-1.5 px-2.5 rounded-lg text-xs font-bold bg-white text-slate-800 shadow-2xs transition';
+    mineBtn.className = 'py-1.5 px-2.5 rounded-lg text-xs font-bold text-slate-500 hover:text-slate-800 transition';
+  }
+  renderAggregatedContent();
+}
+
+function renderAggregatedContent() {
+  const container = document.getElementById('aggregatedContentList');
+  const meName = getCurrentUserName();
+
+  const sectionsHtml = boards.map(board => {
+    let items = schedules
+      .filter(s => s.boardId === board.id && s.date >= TODAY_STR)
+      .sort((a, b) => a.date.localeCompare(b.date));
+
+    if (aggregatedFilter === 'mine') {
+      items = items.filter(s => s.assignee === meName);
+    }
+
+    const cardsHtml = items.length === 0
+      ? `<p class="text-xs text-slate-400 py-3 text-center">該当する予定はありません</p>`
+      : items.map(item => `
+          <div
+            onclick="jumpToBoardAndCheck('${board.id}', '${item.id}')"
+            class="sticky-note ${getNoteColorClass(item.color)} px-3.5 py-2.5 flex items-center justify-between gap-2 cursor-pointer"
+          >
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-1.5">
+                <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-white/80 text-slate-700">${formatShortMonthDay(item.date)}</span>
+                <span class="text-sm font-bold text-slate-800 truncate">${escapeHtml(item.title)}</span>
+              </div>
+              <div class="flex items-center gap-2 mt-1 text-[10px] text-slate-600">
+                ${item.assignee ? `<span>👤 担当：${escapeHtml(item.assignee)}</span>` : '<span>担当：指定なし</span>'}
+                ${item.repeatRule ? `<span>・${escapeHtml(item.repeatRule)}</span>` : ''}
+              </div>
+            </div>
+            <div class="w-8 h-8 rounded-full flex items-center justify-center font-bold text-xs shrink-0 ${item.isDone ? 'stamp-active' : 'stamp-inactive'}">
+              済
+            </div>
+          </div>
+        `).join('');
+
+    return `
+      <div class="bg-white/95 rounded-2xl border border-slate-200/80 p-3.5 shadow-2xs">
+        <div class="flex items-center justify-between pb-2 mb-2.5 border-b border-slate-100">
+          <div class="flex items-center gap-1.5">
+            <span class="text-base">${board.icon || '📌'}</span>
+            <span class="text-sm font-bold text-slate-800">${escapeHtml(board.name)}</span>
+            <span class="text-[11px] font-bold text-slate-400">(${items.length}件)</span>
+          </div>
+          <button
+            type="button"
+            onclick="closeAggregatedModal(); selectBoard('${board.id}');"
+            class="text-[11px] font-bold text-amber-800 hover:underline"
+          >
+            ボードを開く →
+          </button>
+        </div>
+        <div class="flex flex-col gap-2">
+          ${cardsHtml}
+        </div>
+      </div>
+    `;
+  }).join('');
+
+  container.innerHTML = sectionsHtml;
+}
+
+function jumpToBoardAndCheck(boardId, scheduleId) {
+  closeAggregatedModal();
+  activeBoardId = boardId;
+  renderBoardHeaderBadges();
+  switchView('home');
+  openTaskCheckModal(scheduleId);
+}
+
+// =========================================================
+// 共有メンバー・招待コードモーダル
+// =========================================================
+function openShareModal() {
+  const board = getActiveBoard();
+  document.getElementById('shareModalBoardBadge').textContent = `${board.icon || '📌'} ${board.name}`;
+  document.getElementById('inviteCodeDisplay').textContent = board.inviteCode;
+  document.getElementById('memberCountBadge').textContent = board.isPersonal ? '個人専用ボード' : `${board.members.length}人が参加中`;
+  renderSharedMembersList();
+  document.getElementById('shareModal').classList.remove('hidden');
+}
+
+function closeShareModal(event) {
+  if (event && event.target !== event.currentTarget) return;
+  document.getElementById('shareModal').classList.add('hidden');
+}
+
+function renderSharedMembersList() {
+  const board = getActiveBoard();
+  const container = document.getElementById('sharedMembersList');
+
+  container.innerHTML = board.members.map(member => {
+    const avatarHtml = member.isMe && userProfile.imageUrl
+      ? `<img src="${escapeHtml(userProfile.imageUrl)}" alt="${escapeHtml(member.name)}" class="w-full h-full object-cover" />`
+      : (member.isMe && userProfile.emoji ? member.emoji : escapeHtml(member.name.slice(0, 1)));
+
+    return `
+      <div class="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 border border-slate-200/70">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <div class="relative w-9 h-9 rounded-full ${member.color || 'bg-amber-500'} text-white font-bold text-sm flex items-center justify-center overflow-hidden shrink-0">
+            ${avatarHtml}
+            <span class="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2 border-white ${member.online ? 'bg-emerald-400' : 'bg-slate-300'}"></span>
+          </div>
+          <div class="min-w-0">
+            <div class="flex items-center gap-1.5">
+              <span class="text-sm font-bold text-slate-800 truncate">${escapeHtml(member.name)}</span>
+              ${member.isMe ? '<span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">自分</span>' : ''}
+            </div>
+            <span class="text-[11px] text-slate-400">${escapeHtml(member.role)} ・ ${member.online ? 'オンライン' : 'オフライン'}</span>
+          </div>
+        </div>
+        ${!member.isMe && !board.isPersonal ? `
+          <button
+            type="button"
+            onclick="removeMember('${member.id}')"
+            class="text-[11px] font-medium text-slate-400 hover:text-rose-600 px-2 py-1 rounded transition"
+          >
+            解除
+          </button>
+        ` : ''}
+      </div>
+    `;
+  }).join('');
+}
+
+function removeMember(memberId) {
+  const board = getActiveBoard();
+  board.members = board.members.filter(m => m.id !== memberId);
+  saveUserSettingsToCloud();
+  renderSharedMembersList();
+  renderBoardHeaderBadges();
+  document.getElementById('memberCountBadge').textContent = `${board.members.length}人が参加中`;
+  showToast('メンバーを解除しました');
+}
+
+function regenerateInviteCode() {
+  const board = getActiveBoard();
+  const prefix = board.inviteCode.split('-')[0] || 'FUSEN';
+  board.inviteCode = `${prefix}-${Math.floor(1000 + Math.random() * 9000)}`;
+  saveUserSettingsToCloud();
+  document.getElementById('inviteCodeDisplay').textContent = board.inviteCode;
+  showToast('新しい招待コードを発行しました');
+}
+
+async function copyText(text, successMsg) {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      showToast(successMsg);
+      return;
+    }
+  } catch (e) {
+    // フォールバックへ
+  }
+  const tempInput = document.createElement('input');
+  tempInput.value = text;
+  document.body.appendChild(tempInput);
+  tempInput.select();
+  try {
+    document.execCommand('copy');
+    showToast(successMsg);
+  } catch (e) {
+    showToast('コピーに失敗しました');
+  }
+  document.body.removeChild(tempInput);
+}
+
+function copyInviteCode() {
+  const board = getActiveBoard();
+  copyText(board.inviteCode, `招待コード「${board.inviteCode}」をコピーしました`);
+}
+
+function copyInviteUrl() {
+  const board = getActiveBoard();
+  const url = `${window.location.origin}${window.location.pathname}?invite=${board.inviteCode}`;
+  copyText(url, '招待リンクURLをコピーしました');
+}
+
+function handleJoinByCode() {
+  const input = document.getElementById('joinCodeInput');
+  const code = input.value.trim().toUpperCase();
+  if (!code) {
+    showToast('招待コードを入力してください');
+    return;
+  }
+
+  const matchedBoard = boards.find(b => b.inviteCode.toUpperCase() === code);
+  if (matchedBoard) {
+    input.value = '';
+    closeShareModal();
+    selectBoard(matchedBoard.id);
+    return;
+  }
+
+  const board = getActiveBoard();
+  const demoNames = ['ゆい', 'ケンタ', 'おじいちゃん', '先輩'];
+  const randomName = demoNames[board.members.length % demoNames.length];
+  const colors = ['bg-emerald-500', 'bg-violet-500', 'bg-orange-500', 'bg-teal-500'];
+
+  board.members.push({
+    id: 'm_' + Date.now(),
+    name: `${randomName}（コード参加）`,
+    role: 'メンバー',
+    color: colors[board.members.length % colors.length],
+    online: true,
+    isMe: false
+  });
+
+  saveUserSettingsToCloud();
+  input.value = '';
+  renderSharedMembersList();
+  renderBoardHeaderBadges();
+  document.getElementById('memberCountBadge').textContent = `${board.members.length}人が参加中`;
+  showToast(`コード「${code}」でメンバーが参加しました！`);
+}
+
+// =========================================================
+// 担当者セレクトボックス生成ヘルパー
+// =========================================================
+function populateAssigneeSelect(selectEl, selectedValue) {
+  const board = getActiveBoard();
+  const options = [`<option value="">指定なし（任意）</option>`];
+  board.members.forEach(m => {
+    const isSel = selectedValue === m.name ? 'selected' : '';
+    options.push(`<option value="${escapeHtml(m.name)}" ${isSel}>${escapeHtml(m.name)}</option>`);
+  });
+  if (selectedValue && !board.members.some(m => m.name === selectedValue)) {
+    options.push(`<option value="${escapeHtml(selectedValue)}" selected>${escapeHtml(selectedValue)}</option>`);
+  }
+  selectEl.innerHTML = options.join('');
+}
+
+// =========================================================
+// MODAL 1: タスクチェックポップアップ
+// =========================================================
+function openTaskCheckModal(scheduleId) {
+  const item = schedules.find(s => s.id === scheduleId);
+  if (!item) return;
+
+  activeTaskCheckScheduleId = scheduleId;
+  document.getElementById('taskCheckSubtitle').textContent = item.title;
+
+  const metaParts = [];
+  metaParts.push(`担当：${item.assignee || '指定なし'}`);
+  if (item.createdBy) metaParts.push(`追加：${item.createdBy}`);
+  document.getElementById('taskCheckMetaInfo').textContent = metaParts.join(' ／ ');
+
+  draftTasks = (item.tasks && item.tasks.length > 0)
+    ? item.tasks.map(t => ({ text: t.text, done: !!t.done }))
+    : [{ text: item.title, done: !!item.isDone }];
+
+  renderTaskCheckList();
+  document.getElementById('taskCheckModal').classList.remove('hidden');
+}
+
+function renderTaskCheckList() {
+  const container = document.getElementById('taskCheckList');
+  container.innerHTML = draftTasks.map((t, idx) => `
+    <label class="flex items-center gap-3 cursor-pointer select-none py-1">
+      <input
+        type="checkbox"
+        ${t.done ? 'checked' : ''}
+        onchange="toggleDraftTask(${idx}, this.checked)"
+        style="accent-color: #1a73e8;"
+        class="w-4 h-4 rounded border-slate-300 cursor-pointer shrink-0"
+      />
+      <span class="text-sm font-medium ${t.done ? 'text-slate-400 line-through' : 'text-slate-700'}">
+        ${escapeHtml(t.text || '')}
+      </span>
+    </label>
+  `).join('');
+}
+
+function toggleDraftTask(idx, isChecked) {
+  if (draftTasks[idx]) {
+    draftTasks[idx].done = isChecked;
+    renderTaskCheckList();
+  }
+}
+
+function saveTaskCheck() {
+  const item = schedules.find(s => s.id === activeTaskCheckScheduleId);
+  if (!item) return;
+
+  item.tasks = draftTasks.map(t => ({ text: t.text, done: t.done }));
+  const allChecked = item.tasks.length > 0 && item.tasks.every(t => t.done);
+  item.isDone = allChecked;
+
+  saveSingleScheduleToCloud(item);
+  closeTaskCheckModal();
+  renderHomeView();
+  if (currentView === 'calendar') renderCalendarView();
+
+  showToast(allChecked ? `「${item.title}」に「済」ハンコを押しました！` : 'チェック状態を保存しました');
+}
+
+function closeTaskCheckModal(event) {
+  if (event && event.target !== event.currentTarget) return;
+  document.getElementById('taskCheckModal').classList.add('hidden');
+  activeTaskCheckScheduleId = null;
+}
+
+// =========================================================
+// VIEW B: カレンダー画面の描画
+// =========================================================
+function renderCalendarView() {
+  const boardSchedules = getBoardSchedules();
+  document.getElementById('calendarMonthTitle').textContent = `${currentCalYear}年${currentCalMonth + 1}月`;
+
+  const grid = document.getElementById('calendarGrid');
+  const firstDayOfWeek = new Date(currentCalYear, currentCalMonth, 1).getDay();
+  const daysInMonth = new Date(currentCalYear, currentCalMonth + 1, 0).getDate();
+  const totalCells = Math.ceil((firstDayOfWeek + daysInMonth) / 7) * 7;
+
+  let html = '';
+
+  for (let cellIdx = 0; cellIdx < totalCells; cellIdx++) {
+    const dayNum = cellIdx - firstDayOfWeek + 1;
+    const isCurrentMonth = dayNum >= 1 && dayNum <= daysInMonth;
+
+    if (!isCurrentMonth) {
+      html += `<div class="min-h-[78px] sm:min-h-[86px] border-r border-b border-slate-200 bg-slate-50/40"></div>`;
+      continue;
+    }
+
+    const dateStr = `${currentCalYear}-${String(currentCalMonth + 1).padStart(2, '0')}-${String(dayNum).padStart(2, '0')}`;
+    const dayOfWeek = cellIdx % 7;
+    const isToday = dateStr === TODAY_STR;
+    const daySchedules = boardSchedules.filter(s => s.date === dateStr);
+
+    let dateColorClass = 'text-slate-700';
+    if (dayOfWeek === 0) dateColorClass = 'text-rose-500';
+    if (dayOfWeek === 6) dateColorClass = 'text-blue-600';
+
+    const bgClass = isToday ? 'bg-[#f6e3ba]/80' : 'bg-white hover:bg-slate-50/90';
+
+    const badgesHtml = daySchedules.map(s => `
+      <div class="w-full text-left px-1.5 py-0.5 rounded-md border text-[11px] font-bold leading-tight truncate flex items-center gap-0.5 ${getCalendarPillClass(s.color)}">
+        ${s.isDone ? '<span class="text-rose-500 font-extrabold shrink-0">✓</span>' : ''}
+        <span class="truncate">${escapeHtml(s.title)}</span>
+      </div>
+    `).join('');
+
+    html += `
+      <button
+        type="button"
+        onclick="openDayDetailModal('${dateStr}')"
+        class="${bgClass} min-h-[78px] sm:min-h-[86px] p-1 border-r border-b border-slate-200 flex flex-col items-center justify-start gap-1 transition cursor-pointer focus:outline-none"
+      >
+        <span class="text-xs font-bold ${dateColorClass} mt-0.5">${dayNum}</span>
+        <div class="w-full flex flex-col gap-1 overflow-hidden">
+          ${badgesHtml}
+        </div>
+      </button>
+    `;
+  }
+
+  grid.innerHTML = html;
+}
+
+function changeMonth(delta) {
+  currentCalMonth += delta;
+  if (currentCalMonth < 0) {
+    currentCalMonth = 11;
+    currentCalYear--;
+  } else if (currentCalMonth > 11) {
+    currentCalMonth = 0;
+    currentCalYear++;
+  }
+  renderCalendarView();
+}
+
+function goToTodayMonth() {
+  const now = new Date();
+  currentCalYear = now.getFullYear();
+  currentCalMonth = now.getMonth();
+  renderCalendarView();
+}
+
+// =========================================================
+// MODAL 3: 日付詳細ポップアップ（カレンダー日付タップ時）
+// =========================================================
+function openDayDetailModal(dateStr) {
+  const boardSchedules = getBoardSchedules();
+  const modal = document.getElementById('dayDetailModal');
+  document.getElementById('detailModalDateTitle').textContent = formatDisplayDate(dateStr);
+
+  const addBtn = document.getElementById('detailAddBtn');
+  addBtn.onclick = () => {
+    closeDayDetailModal();
+    openAddModal(dateStr);
+  };
+
+  const content = document.getElementById('detailModalContent');
+  const items = boardSchedules.filter(s => s.date === dateStr);
+
+  if (items.length === 0) {
+    content.innerHTML = `
+      <div class="py-8 text-center">
+        <p class="text-sm text-slate-500 font-medium">この日の予定はありません</p>
+        <button
+          type="button"
+          onclick="closeDayDetailModal(); openAddModal('${dateStr}')"
+          class="mt-3 px-4 py-2 rounded-xl bg-sky-500 hover:bg-sky-600 text-white text-xs font-bold shadow-xs transition"
+        >
+          ＋ この日に予定を追加
+        </button>
+      </div>
+    `;
+  } else {
+    content.innerHTML = items.map(item => {
+      const validTasks = (item.tasks || []).filter(t => t.text && t.text.trim() !== '');
+      const tasksHtml = validTasks.length > 0
+        ? `<ul class="mt-2 space-y-1 text-xs text-slate-600">
+            ${validTasks.map(t => `<li class="flex items-center gap-1.5"><span>・</span><span class="${t.done ? 'line-through text-slate-400' : ''}">${escapeHtml(t.text)}</span></li>`).join('')}
+          </ul>`
+        : '';
+
+      return `
+        <div class="sticky-note ${getNoteColorClass(item.color)} p-4 flex items-start justify-between gap-3">
+          <div class="flex-1 min-w-0">
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <span class="text-base font-bold text-slate-800">${escapeHtml(item.title)}</span>
+              ${item.repeatRule ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-white/80 text-slate-600">${escapeHtml(item.repeatRule)}</span>` : ''}
+            </div>
+            <div class="flex items-center gap-2 flex-wrap mt-1 text-[11px]">
+              <span class="font-bold text-slate-700 bg-white/75 px-2 py-0.5 rounded-full">👤 担当：${escapeHtml(item.assignee || '指定なし')}</span>
+              ${item.createdBy ? `<span class="text-slate-500">追加：${escapeHtml(item.createdBy)}</span>` : ''}
+            </div>
+            ${tasksHtml}
+          </div>
+
+          <div class="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onclick="toggleStampFromDetail('${item.id}', '${dateStr}')"
+              class="w-11 h-11 rounded-full flex items-center justify-center font-bold text-base ${
+                item.isDone ? 'stamp-active' : 'stamp-inactive'
+              }"
+            >
+              済
+            </button>
+            <button
+              type="button"
+              onclick="openEditModal('${item.id}')"
+              class="px-3 py-1.5 rounded-lg bg-white/90 hover:bg-white text-slate-700 text-xs font-bold shadow-2xs border border-slate-200/80 transition"
+            >
+              編集
+            </button>
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  modal.classList.remove('hidden');
+}
+
+function toggleStampFromDetail(scheduleId, dateStr) {
+  const item = schedules.find(s => s.id === scheduleId);
+  if (!item) return;
+  item.isDone = !item.isDone;
+  if (item.tasks && item.tasks.length > 0) {
+    item.tasks.forEach(t => { t.done = item.isDone; });
+  }
+  saveSingleScheduleToCloud(item);
+  openDayDetailModal(dateStr);
+  renderHomeView();
+  if (currentView === 'calendar') renderCalendarView();
+}
+
+function closeDayDetailModal(event) {
+  if (event && event.target !== event.currentTarget) return;
+  document.getElementById('dayDetailModal').classList.add('hidden');
+}
+
+// =========================================================
+// MODAL 2: 新しい予定を追加モーダル
+// =========================================================
+function openAddModal(defaultDate) {
+  const board = getActiveBoard();
+  document.getElementById('addModalBoardBadge').textContent = `${board.icon || '📌'} ${board.name}`;
+  document.getElementById('addTitleInput').value = '';
+
+  const contentList = document.getElementById('addContentList');
+  contentList.innerHTML = '';
+  addNewContentRow('');
+
+  populateAssigneeSelect(document.getElementById('addAssigneeSelect'), board.isPersonal ? getCurrentUserName() : '');
+
+  selectAddColor('blue');
+  document.getElementById('addDateInput').value = defaultDate || TODAY_STR;
+  document.getElementById('addRepeatCheckbox').checked = false;
+  document.getElementById('addRepeatOptionsBox').classList.add('hidden');
+  document.getElementById('addRepeatTypeSelect').value = 'weekly';
+  document.getElementById('addRepeatDaysInput').value = '';
+  syncWeekdayWithSelectedDate();
+  toggleRepeatTypeDetail();
+
+  document.getElementById('addModal').classList.remove('hidden');
+}
+
+function closeAddModal(event) {
+  if (event && event.target !== event.currentTarget) return;
+  document.getElementById('addModal').classList.add('hidden');
+}
+
+function addNewContentRow(value) {
+  const container = document.getElementById('addContentList');
+  const isFirst = container.children.length === 0;
+  const row = document.createElement('div');
+  row.className = 'flex items-center gap-2';
+  row.innerHTML = `
+    <input
+      type="text"
+      value="${escapeHtml(value)}"
+      placeholder="例：フィルター掃除"
+      class="add-content-input flex-1 px-3.5 py-2.5 rounded-lg border border-slate-300 text-slate-800 text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-amber-500/30 focus:border-amber-600 transition"
+    />
+    ${!isFirst ? `
+      <button
+        type="button"
+        onclick="this.parentElement.remove()"
+        class="w-10 h-10 rounded-lg bg-[#ef5350] hover:bg-[#e53935] text-white font-bold text-lg flex items-center justify-center shrink-0 transition"
+        aria-label="削除"
+      >
+        −
+      </button>
+    ` : ''}
+  `;
+  container.appendChild(row);
+}
+
+function selectAddColor(color) {
+  document.getElementById('addColorInput').value = color;
+  document.querySelectorAll('.add-color-swatch').forEach(btn => {
+    if (btn.dataset.color === color) {
+      btn.classList.remove('border', 'border-slate-300');
+      btn.classList.add('border-2', 'border-[#784b2a]');
+    } else {
+      btn.classList.remove('border-2', 'border-[#784b2a]');
+      btn.classList.add('border', 'border-slate-300');
+    }
+  });
+}
+
+function toggleAddRepeatOptions() {
+  const checked = document.getElementById('addRepeatCheckbox').checked;
+  const box = document.getElementById('addRepeatOptionsBox');
+  if (checked) {
+    box.classList.remove('hidden');
+    syncWeekdayWithSelectedDate();
+  } else {
+    box.classList.add('hidden');
+  }
+}
+
+function toggleRepeatTypeDetail() {
+  const type = document.getElementById('addRepeatTypeSelect').value;
+  const weeklyField = document.getElementById('repeatWeeklyField');
+  const intervalField = document.getElementById('repeatIntervalField');
+  if (type === 'weekly') {
+    weeklyField.classList.remove('hidden');
+    intervalField.classList.add('hidden');
+  } else {
+    weeklyField.classList.add('hidden');
+    intervalField.classList.remove('hidden');
+  }
+}
+
+function syncWeekdayWithSelectedDate() {
+  const dateStr = document.getElementById('addDateInput').value;
+  if (!dateStr) return;
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const dt = new Date(y, m - 1, d);
+  document.getElementById('addRepeatWeekdaySelect').value = String(dt.getDay());
+}
+
+function handleNewScheduleSubmit(event) {
+  event.preventDefault();
+  const title = document.getElementById('addTitleInput').value.trim();
+  if (!title) return;
+
+  const contentInputs = Array.from(document.querySelectorAll('.add-content-input'));
+  const tasks = contentInputs
+    .map(inp => inp.value.trim())
+    .filter(txt => txt !== '')
+    .map(txt => ({ text: txt, done: false }));
+
+  const assignee = document.getElementById('addAssigneeSelect').value;
+  const color = document.getElementById('addColorInput').value || 'blue';
+  const baseDate = document.getElementById('addDateInput').value || TODAY_STR;
+  const isRepeat = document.getElementById('addRepeatCheckbox').checked;
+  const creatorName = getCurrentUserName();
+
+  if (!isRepeat) {
+    const newItem = {
+      id: 'sch_' + Date.now(),
+      boardId: activeBoardId,
+      title,
+      date: baseDate,
+      color,
+      isDone: false,
+      createdBy: creatorName,
+      assignee,
+      seriesId: null,
+      repeatRule: null,
+      tasks
+    };
+    schedules.push(newItem);
+    saveSingleScheduleToCloud(newItem);
+  } else {
+    const repeatType = document.getElementById('addRepeatTypeSelect').value;
+    const seriesId = 'series_' + Date.now();
+    let targetDates = [];
+    let repeatRuleLabel = '';
+
+    if (repeatType === 'weekly') {
+      const targetWeekday = Number(document.getElementById('addRepeatWeekdaySelect').value);
+      repeatRuleLabel = `毎週 ${WEEKDAYS_JP[targetWeekday]}曜日`;
+      const [y, m, d] = baseDate.split('-').map(Number);
+      const startDt = new Date(y, m - 1, d);
+      const diff = (targetWeekday - startDt.getDay() + 7) % 7;
+      const firstOccurrence = addDaysToDateStr(baseDate, diff);
+      for (let i = 0; i < 6; i++) {
+        targetDates.push(addDaysToDateStr(firstOccurrence, i * 7));
+      }
+    } else {
+      const intervalDays = Math.max(1, Number(document.getElementById('addRepeatDaysInput').value) || 7);
+      repeatRuleLabel = `${intervalDays}日おき`;
+      for (let i = 0; i < 6; i++) {
+        targetDates.push(addDaysToDateStr(baseDate, i * intervalDays));
+      }
+    }
+
+    targetDates.forEach((dStr, idx) => {
+      const newItem = {
+        id: `sch_${Date.now()}_${idx}`,
+        boardId: activeBoardId,
+        title,
+        date: dStr,
+        color,
+        isDone: false,
+        createdBy: creatorName,
+        assignee,
+        seriesId,
+        repeatRule: repeatRuleLabel,
+        tasks: tasks.map(t => ({ ...t }))
+      };
+      schedules.push(newItem);
+      saveSingleScheduleToCloud(newItem);
+    });
+  }
+
+  closeAddModal();
+  renderHomeView();
+  if (currentView === 'calendar') renderCalendarView();
+  showToast(`「${title}」を追加しました`);
+}
+
+// =========================================================
+// MODAL 4: 予定の編集モーダル
+// =========================================================
+function openEditModal(scheduleId) {
+  const item = schedules.find(s => s.id === scheduleId);
+  if (!item) return;
+
+  closeDayDetailModal();
+
+  document.getElementById('editScheduleId').value = item.id;
+  document.getElementById('editTitleInput').value = item.title;
+  document.getElementById('editDateInput').value = item.date;
+  document.getElementById('editCreatorLabel').textContent = `追加者：${item.createdBy || 'あなた'}`;
+
+  populateAssigneeSelect(document.getElementById('editAssigneeSelect'), item.assignee || '');
+  selectEditColor(item.color || 'blue');
+
+  const tasksContainer = document.getElementById('editTasksContainer');
+  tasksContainer.innerHTML = '';
+  const existingTasks = (item.tasks && item.tasks.length > 0) ? item.tasks : [{ text: '', done: false }];
+  existingTasks.forEach(t => addEditTaskRow(t.text));
+
+  const repeatBox = document.getElementById('repeatDisplayBox');
+  const btnEditFollowing = document.getElementById('btnEditFollowing');
+  const btnDeleteFollowing = document.getElementById('btnDeleteFollowing');
+
+  if (item.seriesId && item.repeatRule) {
+    repeatBox.textContent = `繰り返し設定：${item.repeatRule}`;
+    btnEditFollowing.classList.remove('hidden');
+    btnDeleteFollowing.classList.remove('hidden');
+  } else {
+    repeatBox.textContent = '繰り返し設定なし';
+    btnEditFollowing.classList.add('hidden');
+    btnDeleteFollowing.classList.add('hidden');
+  }
+
+  document.getElementById('editModal').classList.remove('hidden');
+}
+
+function closeEditModal(event) {
+  if (event && event.target !== event.currentTarget) return;
+  document.getElementById('editModal').classList.add('hidden');
+}
+
+function selectEditColor(color) {
+  document.getElementById('editColorInput').value = color;
+  document.querySelectorAll('.edit-color-swatch').forEach(btn => {
+    if (btn.dataset.color === color) {
+      btn.classList.remove('border', 'border-slate-300');
+      btn.classList.add('border-2', 'border-[#784b2a]');
+    } else {
+      btn.classList.remove('border-2', 'border-[#784b2a]');
+      btn.classList.add('border', 'border-slate-300');
+    }
+  });
+}
+
+function addEditTaskRow(textValue) {
+  const container = document.getElementById('editTasksContainer');
+  const row = document.createElement('div');
+  row.className = 'flex items-center gap-2';
+  row.innerHTML = `
+    <input
+      type="text"
+      value="${escapeHtml(textValue || '')}"
+      placeholder="タスク内容を入力"
+      class="edit-task-input flex-1 px-3.5 py-2.5 rounded-xl border border-slate-300/90 text-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-sky-400/50 focus:border-sky-400 transition"
+    />
+    <button
+      type="button"
+      onclick="this.parentElement.remove()"
+      class="w-10 h-10 rounded-xl bg-[#ef5350] hover:bg-[#e53935] text-white font-bold text-lg flex items-center justify-center shrink-0 transition"
+      aria-label="タスク削除"
+    >
+      −
+    </button>
+  `;
+  container.appendChild(row);
+}
+
+function getEditedFormValues() {
+  const title = document.getElementById('editTitleInput').value.trim();
+  const assignee = document.getElementById('editAssigneeSelect').value;
+  const date = document.getElementById('editDateInput').value;
+  const color = document.getElementById('editColorInput').value || 'blue';
+  const taskInputs = Array.from(document.querySelectorAll('.edit-task-input'));
+  const tasks = taskInputs
+    .map(inp => inp.value.trim())
+    .filter(txt => txt !== '')
+    .map(txt => ({ text: txt, done: false }));
+  return { title, assignee, date, color, tasks };
+}
+
+function applyEditSingle() {
+  const id = document.getElementById('editScheduleId').value;
+  const item = schedules.find(s => s.id === id);
+  if (!item) return;
+
+  const vals = getEditedFormValues();
+  if (!vals.title) {
+    showToast('予定タイトルを入力してください');
+    return;
+  }
+
+  item.title = vals.title;
+  item.assignee = vals.assignee;
+  item.date = vals.date;
+  item.color = vals.color;
+  item.tasks = vals.tasks;
+
+  saveSingleScheduleToCloud(item);
+  closeEditModal();
+  renderHomeView();
+  if (currentView === 'calendar') renderCalendarView();
+  showToast('予定を変更しました');
+}
+
+function applyEditFollowing() {
+  const id = document.getElementById('editScheduleId').value;
+  const target = schedules.find(s => s.id === id);
+  if (!target || !target.seriesId) return;
+
+  const vals = getEditedFormValues();
+  if (!vals.title) {
+    showToast('予定タイトルを入力してください');
+    return;
+  }
+
+  schedules.forEach(s => {
+    if (s.seriesId === target.seriesId && s.date >= target.date) {
+      s.title = vals.title;
+      s.assignee = vals.assignee;
+      s.color = vals.color;
+      s.tasks = vals.tasks.map(t => ({ ...t }));
+      saveSingleScheduleToCloud(s);
+    }
+  });
+
+  closeEditModal();
+  renderHomeView();
+  if (currentView === 'calendar') renderCalendarView();
+  showToast('これ以降の繰り返し予定をすべて変更しました');
+}
+
+function applyDeleteSingle() {
+  const id = document.getElementById('editScheduleId').value;
+  schedules = schedules.filter(s => s.id !== id);
+  deleteSingleScheduleFromCloud(id);
+  closeEditModal();
+  renderHomeView();
+  if (currentView === 'calendar') renderCalendarView();
+  showToast('予定を削除しました');
+}
+
+function applyDeleteFollowing() {
+  const id = document.getElementById('editScheduleId').value;
+  const target = schedules.find(s => s.id === id);
+  if (!target || !target.seriesId) return;
+
+  const toDelete = schedules.filter(s => s.seriesId === target.seriesId && s.date >= target.date);
+  toDelete.forEach(s => deleteSingleScheduleFromCloud(s.id));
+  schedules = schedules.filter(s => !(s.seriesId === target.seriesId && s.date >= target.date));
+
+  closeEditModal();
+  renderHomeView();
+  if (currentView === 'calendar') renderCalendarView();
+  showToast('これ以降の繰り返し予定をすべて削除しました');
+}
+
+// グローバルポインター移動・解除リスナー（長押し並び替え用）
+window.addEventListener('pointermove', handleBoardPointerMove, { passive: false });
+window.addEventListener('pointerup', endBoardLongPress);
+window.addEventListener('pointercancel', endBoardLongPress);
+
+// HTMLのinlineイベントハンドラからモジュール関数を参照できるよう公開
+Object.assign(window, {
+  openBoardDrawer,
+  closeBoardDrawer,
+  startBoardLongPress,
+  handleBoardCardClick,
+  selectBoard,
+  createNewBoard,
+  openProfileModal,
+  closeProfileModal,
+  handleProfileImageUpload,
+  clearProfileImage,
+  selectProfileEmoji,
+  selectProfileColor,
+  updateProfilePreview,
+  saveUserProfile,
+  openAggregatedModal,
+  closeAggregatedModal,
+  setAggregatedFilter,
+  jumpToBoardAndCheck,
+  openShareModal,
+  closeShareModal,
+  removeMember,
+  regenerateInviteCode,
+  copyInviteCode,
+  copyInviteUrl,
+  handleJoinByCode,
+  openTaskCheckModal,
+  closeTaskCheckModal,
+  toggleDraftTask,
+  saveTaskCheck,
+  openAddModal,
+  closeAddModal,
+  addNewContentRow,
+  selectAddColor,
+  toggleAddRepeatOptions,
+  toggleRepeatTypeDetail,
+  syncWeekdayWithSelectedDate,
+  handleNewScheduleSubmit,
+  toggleCalendarView,
+  switchView,
+  changeMonth,
+  goToTodayMonth,
+  openDayDetailModal,
+  closeDayDetailModal,
+  toggleStampFromDetail,
+  openEditModal,
+  closeEditModal,
+  selectEditColor,
+  addEditTaskRow,
+  applyEditSingle,
+  applyEditFollowing,
+  applyDeleteSingle,
+  applyDeleteFollowing,
+  TODAY_STR
+});
+
+window.addEventListener('DOMContentLoaded', initApp);

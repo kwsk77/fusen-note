@@ -1,0 +1,618 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#3d281c" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>FUSEN NOTE - 共有予定・付箋メモアプリ</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="apple-touch-icon" href="./icon-512.png" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@500;700&family=Noto+Sans+JP:wght@400;500;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+
+  <!-- アプリ全体コンテナ（スマホPWA風レスポンシブフレーム） -->
+  <div id="app" class="w-full max-w-[480px] min-h-screen sm:min-h-[840px] sm:my-6 sm:rounded-[28px] sm:overflow-hidden sm:shadow-2xl sm:border sm:border-slate-300/80 graph-paper flex flex-col relative">
+
+    <!-- 1. トップヘッダー（木目調バー） -->
+    <header class="walnut-header text-white px-3.5 py-3 sticky top-0 z-20 flex items-center justify-between select-none">
+      <!-- 左側：ハンバーガーメニュー ＋ 現在のグループ＆共有バッジ -->
+      <div class="flex items-center gap-2 min-w-0">
+        <button onclick="openBoardDrawer()" aria-label="メニューを開く" class="w-9 h-9 rounded-xl bg-white/10 hover:bg-white/20 active:bg-white/25 text-amber-50 flex items-center justify-center shrink-0 transition">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16"/></svg>
+        </button>
+        <button id="shareRoomBtn" onclick="openShareModal()" title="共有メンバー・招待コード" class="flex items-center gap-1.5 text-[11px] font-bold bg-black/25 hover:bg-black/35 text-amber-100 px-2.5 py-1.5 rounded-full border border-white/10 transition truncate">
+          <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0"></span>
+          <span id="headerBoardName" class="truncate max-w-[68px]">自分用</span>
+          <span id="headerShareCount" class="text-amber-200/75 font-medium shrink-0">(個人)</span>
+        </button>
+      </div>
+
+      <!-- 中央：今日の日付（タップでカレンダーへ切替） -->
+      <button onclick="toggleCalendarView()" class="group flex items-center gap-1 px-2.5 py-1 rounded-xl hover:bg-white/10 active:bg-white/15 transition shrink-0" title="タップしてカレンダーを表示">
+        <span id="headerDateLabel" class="text-[17px] sm:text-[18px] font-bold tracking-wide text-white drop-shadow-sm"></span>
+        <svg class="w-4 h-4 text-amber-200/80 group-hover:text-white transition" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <rect x="3" y="4" width="18" height="18" rx="3" ry="3"></rect>
+          <line x1="16" y1="2" x2="16" y2="6"></line>
+          <line x1="8" y1="2" x2="8" y2="6"></line>
+          <line x1="3" y1="10" x2="21" y2="10"></line>
+        </svg>
+      </button>
+
+      <!-- 右側：+追加ボタン -->
+      <button onclick="openAddModal(TODAY_STR)" class="flex items-center gap-1 bg-[#8c5a2b] hover:bg-[#784c22] active:scale-95 text-white text-xs font-bold px-3 py-2 rounded-lg shadow-md border border-amber-300/20 transition shrink-0">
+        <span>+追加</span>
+      </button>
+    </header>
+
+    <!-- 2. メインコンテンツエリア -->
+    <main class="flex-1 flex flex-col overflow-y-auto pb-8">
+
+      <!-- VIEW A: ホーム画面 -->
+      <section id="homeView" class="flex-1 flex flex-col px-4 pt-4 gap-5">
+        <div class="flex items-center justify-between px-1">
+          <span id="homeBoardSubtitle" class="text-xs font-bold text-slate-600">👤 自分用（個人の予定・買い物・メモ）</span>
+          <button type="button" onclick="openShareModal()" class="text-[11px] font-bold text-[#8c5a2b] hover:underline">
+            共有・招待コード
+          </button>
+        </div>
+
+        <!-- 今日の付箋エリア -->
+        <div>
+          <div class="flex items-center justify-between px-1 mb-2">
+            <span class="text-xs font-bold text-slate-500">今日の付箋</span>
+            <span class="text-[11px] text-slate-400">タップして完了チェック</span>
+          </div>
+          <div id="todayStickyList" class="flex flex-col gap-3"></div>
+        </div>
+
+        <!-- 今後の予定（直近5件・閲覧専用白紙メモ） -->
+        <div class="bg-white/95 rounded-[22px] shadow-sm border border-slate-200/80 p-5 flex flex-col">
+          <div class="flex items-center justify-between mb-2">
+            <span class="text-xs font-bold text-slate-500">今後の予定（直近5件）</span>
+            <button type="button" onclick="switchView('calendar')" class="text-[11px] font-bold text-sky-600 hover:underline">
+              カレンダーで全件見る →
+            </button>
+          </div>
+          <div id="upcomingList" class="divide-y divide-slate-100"></div>
+        </div>
+
+        <!-- フッター共有ステータスバー -->
+        <div class="mt-auto pt-2 flex items-center justify-between text-[11px] text-slate-400 px-1">
+          <button type="button" onclick="openShareModal()" class="flex items-center gap-1.5 hover:text-slate-600 transition">
+            <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+            <span id="footerShareInfo">自分用: 自分だけのプライベートメモ</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- VIEW B: カレンダー画面 -->
+      <section id="calendarView" class="hidden px-3.5 pt-4">
+        <div class="bg-white rounded-[24px] shadow-md border border-slate-200/80 p-4">
+          <div class="flex items-center justify-between mb-3.5">
+            <div class="flex items-center gap-2">
+              <button type="button" onclick="changeMonth(-1)" aria-label="前の月" class="w-8 h-8 rounded-lg bg-slate-100 hover:bg-slate-200/80 text-slate-700 font-bold text-sm flex items-center justify-center transition">
+                ←
+              </button>
+              <h2 id="calendarMonthTitle" class="text-lg font-bold text-slate-800 tracking-tight px-1"></h2>
+              <button type="button" onclick="changeMonth(1)" aria-label="次の月" class="w-8 h-8 rounded-lg bg-slate-100 hover:bg-slate-200/80 text-slate-700 font-bold text-sm flex items-center justify-center transition">
+                →
+              </button>
+              <button type="button" onclick="goToTodayMonth()" class="ml-1 px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-[11px] font-bold transition">
+                今月
+              </button>
+            </div>
+
+            <button type="button" onclick="switchView('home')" aria-label="カレンダーを閉じる" class="w-8 h-8 rounded-xl bg-slate-100 hover:bg-slate-200/80 active:scale-95 text-slate-700 flex items-center justify-center transition">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+            </button>
+          </div>
+
+          <div class="grid grid-cols-7 border-t border-l border-slate-200 bg-slate-50/80 text-center text-xs font-bold">
+            <div class="py-2 border-r border-b border-slate-200 text-rose-500">日</div>
+            <div class="py-2 border-r border-b border-slate-200 text-slate-600">月</div>
+            <div class="py-2 border-r border-b border-slate-200 text-slate-600">火</div>
+            <div class="py-2 border-r border-b border-slate-200 text-slate-600">水</div>
+            <div class="py-2 border-r border-b border-slate-200 text-slate-600">木</div>
+            <div class="py-2 border-r border-b border-slate-200 text-slate-600">金</div>
+            <div class="py-2 border-r border-b border-slate-200 text-blue-600">土</div>
+          </div>
+
+          <div id="calendarGrid" class="grid grid-cols-7 border-l border-slate-200"></div>
+
+          <p class="text-center text-[11px] text-slate-400 mt-3">
+            日付をタップすると予定の詳細・編集ができます
+          </p>
+        </div>
+      </section>
+
+    </main>
+
+    <!-- DRAWER: ハンバーガーメニュー -->
+    <div id="boardDrawer" class="hidden fixed inset-0 z-50 flex bg-slate-900/55 backdrop-blur-[2px] modal-backdrop" onclick="closeBoardDrawer(event)">
+      <div class="w-[300px] max-w-[84vw] h-full bg-white shadow-2xl flex flex-col justify-between overflow-hidden" onclick="event.stopPropagation()">
+        <div class="flex flex-col flex-1 overflow-y-auto">
+          <div class="walnut-header text-white px-5 py-4 flex items-center justify-between">
+            <div>
+              <p class="text-[10px] tracking-widest uppercase text-amber-200/80 font-bold">FUSEN NOTE</p>
+              <h2 class="text-base font-bold tracking-tight mt-0.5">メニュー・ボード切替</h2>
+            </div>
+            <button onclick="closeBoardDrawer()" aria-label="メニューを閉じる" class="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+            </button>
+          </div>
+
+          <!-- 自分の登録データ -->
+          <div class="p-4 bg-amber-50/75 border-b border-amber-200/70">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-3 min-w-0">
+                <div id="drawerUserAvatar" class="w-11 h-11 rounded-full bg-amber-500 text-white font-bold text-base flex items-center justify-center overflow-hidden shadow-xs ring-2 ring-white shrink-0"></div>
+                <div class="min-w-0">
+                  <div class="flex items-center gap-1.5">
+                    <span id="drawerUserName" class="text-sm font-bold text-slate-800 truncate">あなた</span>
+                    <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-200/70 text-amber-900 shrink-0">自分</span>
+                  </div>
+                  <p id="drawerUserBio" class="text-[11px] text-slate-500 truncate mt-0.5">全ボード共通プロフィール</p>
+                </div>
+              </div>
+              <button type="button" onclick="openProfileModal()" class="px-2.5 py-1.5 rounded-lg bg-white hover:bg-amber-100/60 text-amber-900 border border-amber-300/80 text-xs font-bold shadow-2xs transition shrink-0">
+                編集
+              </button>
+            </div>
+
+            <button type="button" onclick="openAggregatedModal()" class="mt-3 w-full py-2.5 px-3 rounded-xl bg-white hover:bg-slate-50 active:scale-[0.99] border border-amber-300/90 shadow-2xs flex items-center justify-between text-left transition">
+              <div class="flex items-center gap-2 min-w-0">
+                <span class="text-base">🗂️</span>
+                <div class="min-w-0">
+                  <span class="block text-xs font-bold text-slate-800">マイ予定まとめ（グループ別）</span>
+                  <span class="block text-[10px] text-slate-500">全グループの予定を種類別に一覧表示</span>
+                </div>
+              </div>
+              <svg class="w-4 h-4 text-slate-400 shrink-0" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></svg>
+            </button>
+          </div>
+
+          <!-- ボード一覧 -->
+          <div class="p-4 flex flex-col gap-2">
+            <div class="flex items-center justify-between px-1">
+              <span class="text-[11px] font-bold text-slate-400">参加中のスケジュール（長押しで並び替え）</span>
+            </div>
+            <div id="boardListContainer" class="flex flex-col gap-2 select-none"></div>
+          </div>
+
+          <!-- 新しいボードを作成 -->
+          <div class="px-4 pt-2 pb-4 border-t border-slate-100">
+            <span class="block text-[11px] font-bold text-slate-500 mb-2">＋ 新しい共有ボードを作る</span>
+            <div class="flex flex-col gap-2">
+              <input type="text" id="newBoardNameInput" placeholder="ボード名（例：バイト先、ゼミ）" class="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs text-slate-800 focus:outline-none focus:border-amber-600" />
+              <div class="flex items-center gap-1.5">
+                <input type="text" id="newBoardDescInput" placeholder="用途メモ（例：シフト・鍵番）" class="flex-1 px-3 py-2 rounded-xl border border-slate-300 text-xs text-slate-800 focus:outline-none focus:border-amber-600" />
+                <button type="button" onclick="createNewBoard()" class="px-3.5 py-2 rounded-xl bg-[#8c5a2b] hover:bg-[#784c22] text-white text-xs font-bold shrink-0 transition">
+                  作成
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="p-3.5 bg-slate-50 border-t border-slate-100 text-[11px] text-slate-500 flex items-center justify-between">
+          <span>FUSEN NOTE PWA</span>
+          <button onclick="closeBoardDrawer(); openProfileModal();" class="font-bold text-amber-800 hover:underline">プロフィール設定</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL P1: プロフィール編集モーダル -->
+    <div id="profileModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/65 backdrop-blur-[2px] modal-backdrop" onclick="closeProfileModal(event)">
+      <div class="relative w-full max-w-[430px] modal-panel" onclick="event.stopPropagation()">
+        <button onclick="closeProfileModal()" class="absolute -top-3 -right-2 z-20 w-9 h-9 rounded-xl bg-white hover:bg-slate-50 active:scale-95 text-slate-800 shadow-xl border border-slate-200/90 flex items-center justify-center transition" aria-label="閉じる">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+        </button>
+
+        <div class="bg-white w-full rounded-[22px] shadow-2xl border border-slate-100 overflow-hidden flex flex-col max-h-[86vh]">
+          <form onsubmit="saveUserProfile(event)" class="p-6 overflow-y-auto flex-1 flex flex-col gap-4">
+            <div>
+              <h3 class="text-xl font-bold text-slate-800 tracking-tight">自分の登録データ編集</h3>
+              <p class="text-xs text-slate-400 mt-1">すべての共有ボードで表示される名前とアイコンを設定します</p>
+            </div>
+
+            <div class="flex flex-col items-center gap-3 p-4 rounded-2xl bg-slate-50 border border-slate-200/80">
+              <div id="profilePreviewAvatar" class="w-20 h-20 rounded-full bg-amber-500 text-white font-bold text-3xl flex items-center justify-center overflow-hidden shadow-md ring-4 ring-white"></div>
+
+              <div class="flex items-center gap-2 flex-wrap justify-center">
+                <label class="cursor-pointer px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-xs font-bold shadow-2xs transition">
+                  <span>📷 画像ファイルを選択</span>
+                  <input type="file" id="profileImageFileInput" accept="image/*" onchange="handleProfileImageUpload(event)" class="hidden" />
+                </label>
+                <button type="button" id="clearProfileImageBtn" onclick="clearProfileImage()" class="hidden px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 text-xs font-bold transition">
+                  画像を解除
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <span class="block text-xs font-bold text-slate-700 mb-1.5">またはアイコン・背景色を選ぶ</span>
+              <div class="flex items-center gap-1.5 flex-wrap mb-2.5">
+                <button type="button" onclick="selectProfileEmoji('')" class="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-50">頭文字</button>
+                <button type="button" onclick="selectProfileEmoji('🐻')" class="w-8 h-8 rounded-lg border border-slate-200 text-base hover:bg-slate-50">🐻</button>
+                <button type="button" onclick="selectProfileEmoji('🐱')" class="w-8 h-8 rounded-lg border border-slate-200 text-base hover:bg-slate-50">🐱</button>
+                <button type="button" onclick="selectProfileEmoji('🐶')" class="w-8 h-8 rounded-lg border border-slate-200 text-base hover:bg-slate-50">🐶</button>
+                <button type="button" onclick="selectProfileEmoji('🐰')" class="w-8 h-8 rounded-lg border border-slate-200 text-base hover:bg-slate-50">🐰</button>
+                <button type="button" onclick="selectProfileEmoji('🦊')" class="w-8 h-8 rounded-lg border border-slate-200 text-base hover:bg-slate-50">🦊</button>
+                <button type="button" onclick="selectProfileEmoji('🌟')" class="w-8 h-8 rounded-lg border border-slate-200 text-base hover:bg-slate-50">🌟</button>
+              </div>
+
+              <div class="flex items-center gap-2">
+                <button type="button" onclick="selectProfileColor('bg-amber-500')" class="w-7 h-7 rounded-full bg-amber-500 hover:scale-105 transition"></button>
+                <button type="button" onclick="selectProfileColor('bg-sky-500')" class="w-7 h-7 rounded-full bg-sky-500 hover:scale-105 transition"></button>
+                <button type="button" onclick="selectProfileColor('bg-emerald-500')" class="w-7 h-7 rounded-full bg-emerald-500 hover:scale-105 transition"></button>
+                <button type="button" onclick="selectProfileColor('bg-pink-500')" class="w-7 h-7 rounded-full bg-pink-500 hover:scale-105 transition"></button>
+                <button type="button" onclick="selectProfileColor('bg-violet-500')" class="w-7 h-7 rounded-full bg-violet-500 hover:scale-105 transition"></button>
+                <button type="button" onclick="selectProfileColor('bg-slate-700')" class="w-7 h-7 rounded-full bg-slate-700 hover:scale-105 transition"></button>
+              </div>
+            </div>
+
+            <div>
+              <label for="profileNameInput" class="block text-xs font-bold text-slate-700 mb-1.5">表示名（ニックネーム）</label>
+              <input type="text" id="profileNameInput" required maxlength="16" placeholder="例：あなた / ゆうき" oninput="updateProfilePreview()" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-slate-800 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-amber-500/30 focus:border-amber-600 transition" />
+            </div>
+
+            <div>
+              <label for="profileBioInput" class="block text-xs font-bold text-slate-700 mb-1.5">ひとことメモ（任意）</label>
+              <input type="text" id="profileBioInput" maxlength="30" placeholder="例：平日は18時以降対応できます" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500/30 focus:border-amber-600 transition" />
+            </div>
+
+            <button type="submit" class="w-full py-3 rounded-xl bg-[#8c5a2b] hover:bg-[#784c22] active:scale-[0.99] text-white font-bold text-sm tracking-wide shadow-sm transition">
+              登録データを保存
+            </button>
+          </form>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL P2: マイ予定まとめ（グループ別集約ビュー） -->
+    <div id="aggregatedModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/65 backdrop-blur-[2px] modal-backdrop" onclick="closeAggregatedModal(event)">
+      <div class="relative w-full max-w-[440px] modal-panel" onclick="event.stopPropagation()">
+        <button onclick="closeAggregatedModal()" class="absolute -top-3 -right-2 z-20 w-9 h-9 rounded-xl bg-white hover:bg-slate-50 active:scale-95 text-slate-800 shadow-xl border border-slate-200/90 flex items-center justify-center transition" aria-label="閉じる">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+        </button>
+
+        <div class="bg-white w-full rounded-[22px] shadow-2xl border border-slate-100 overflow-hidden flex flex-col max-h-[88vh]">
+          <div class="px-5 pt-5 pb-3.5 border-b border-slate-100 bg-slate-50/70">
+            <div class="flex items-center gap-2.5">
+              <div id="aggUserAvatar" class="w-9 h-9 rounded-full bg-amber-500 text-white font-bold text-sm flex items-center justify-center overflow-hidden shrink-0"></div>
+              <div>
+                <h3 class="text-lg font-bold text-slate-800 tracking-tight leading-tight">
+                  <span id="aggUserName">あなた</span>の予定まとめ
+                </h3>
+                <p class="text-[11px] text-slate-500 mt-0.5">全グループの予定を種類（ボード）別に集約表示</p>
+              </div>
+            </div>
+
+            <div class="mt-3 grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-200/70">
+              <button type="button" id="aggFilterMineBtn" onclick="setAggregatedFilter('mine')" class="py-1.5 px-2.5 rounded-lg text-xs font-bold bg-white text-slate-800 shadow-2xs transition">
+                👤 自分が担当のみ
+              </button>
+              <button type="button" id="aggFilterAllBtn" onclick="setAggregatedFilter('all')" class="py-1.5 px-2.5 rounded-lg text-xs font-bold text-slate-500 hover:text-slate-800 transition">
+                🗂️ 全グループの予定
+              </button>
+            </div>
+          </div>
+
+          <div id="aggregatedContentList" class="p-4 overflow-y-auto flex-1 flex flex-col gap-4 graph-paper"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL 0: 共有メンバー・招待コードモーダル -->
+    <div id="shareModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/65 backdrop-blur-[2px] modal-backdrop" onclick="closeShareModal(event)">
+      <div class="relative w-full max-w-[430px] modal-panel" onclick="event.stopPropagation()">
+        <button onclick="closeShareModal()" class="absolute -top-3 -right-2 z-20 w-9 h-9 rounded-xl bg-white hover:bg-slate-50 active:scale-95 text-slate-800 shadow-xl border border-slate-200/90 flex items-center justify-center transition" aria-label="閉じる">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+        </button>
+
+        <div class="bg-white w-full rounded-[22px] shadow-2xl border border-slate-100 overflow-hidden flex flex-col max-h-[86vh]">
+          <div class="p-6 overflow-y-auto flex-1 flex flex-col gap-5">
+            <div>
+              <div class="flex items-center gap-2">
+                <span id="shareModalBoardBadge" class="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900">家族</span>
+                <h3 class="text-xl font-bold text-slate-800 tracking-tight">共有メンバー・招待</h3>
+              </div>
+              <p class="text-xs text-slate-400 mt-1">このグループのメンバーから予定の「担当」を選べます</p>
+            </div>
+
+            <div>
+              <div class="flex items-center justify-between mb-2">
+                <span class="text-xs font-bold text-slate-700">グループ内のメンバー</span>
+                <span id="memberCountBadge" class="text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">3人が参加中</span>
+              </div>
+              <div id="sharedMembersList" class="flex flex-col gap-2"></div>
+            </div>
+
+            <div class="bg-amber-50/70 border border-amber-200/80 rounded-2xl p-4">
+              <div class="flex items-center justify-between mb-1.5">
+                <span class="text-xs font-bold text-amber-900">このボードに招待する</span>
+                <button type="button" onclick="regenerateInviteCode()" class="text-[11px] font-semibold text-amber-700 hover:text-amber-900 underline transition">コード再発行</button>
+              </div>
+              <p class="text-[11px] text-amber-800/80 mb-3">相手に以下の招待コード（またはリンク）を送るとこのボードに参加できます。</p>
+
+              <div class="flex items-center gap-2">
+                <div class="flex-1 bg-white border border-amber-300/90 rounded-xl px-3.5 py-2.5 flex items-center justify-between">
+                  <span class="text-[11px] text-slate-400 font-medium">招待コード</span>
+                  <span id="inviteCodeDisplay" class="font-mono font-bold text-base tracking-widest text-slate-800 select-all">FAM-8429</span>
+                </div>
+                <button type="button" onclick="copyInviteCode()" class="px-4 py-2.5 rounded-xl bg-[#8c5a2b] hover:bg-[#784c22] active:scale-95 text-white text-xs font-bold shadow-xs transition shrink-0">
+                  コピー
+                </button>
+              </div>
+
+              <button type="button" onclick="copyInviteUrl()" class="mt-2.5 w-full py-2 rounded-xl bg-white hover:bg-amber-100/50 text-amber-900 border border-amber-300/80 text-xs font-bold flex items-center justify-center gap-1.5 transition">
+                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1"/></svg>
+                <span>招待リンクURLをコピー</span>
+              </button>
+            </div>
+
+            <div class="border-t border-slate-100 pt-4">
+              <span class="block text-xs font-bold text-slate-700 mb-1.5">招待コードを入力してメンバー追加／参加</span>
+              <div class="flex items-center gap-2">
+                <input type="text" id="joinCodeInput" placeholder="例：CLUB-3910" class="flex-1 px-3.5 py-2.5 rounded-xl border border-slate-300 text-slate-800 text-sm uppercase font-mono placeholder:font-sans placeholder:normal-case placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-amber-500/30 focus:border-amber-600 transition" />
+                <button type="button" onclick="handleJoinByCode()" class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-95 text-white text-xs font-bold transition shrink-0">
+                  参加する
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL 1: タスクチェックポップアップ -->
+    <div id="taskCheckModal" class="hidden fixed inset-0 z-40 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-[2px] modal-backdrop" onclick="closeTaskCheckModal(event)">
+      <div class="relative w-full max-w-[430px] modal-panel" onclick="event.stopPropagation()">
+        <button onclick="closeTaskCheckModal()" class="absolute -top-3 -right-2 z-10 w-9 h-9 rounded-xl bg-white hover:bg-slate-50 active:scale-95 text-slate-800 shadow-lg border border-slate-200/90 flex items-center justify-center transition" aria-label="閉じる">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+        </button>
+
+        <div class="bg-white w-full rounded-[24px] shadow-2xl border border-slate-100 p-6">
+          <div class="flex items-start justify-between gap-2 mb-3">
+            <div>
+              <h3 class="text-xl font-bold text-slate-800 tracking-tight">タスクチェック</h3>
+              <p id="taskCheckMetaInfo" class="text-[11px] text-slate-500 mt-1"></p>
+            </div>
+            <span id="taskCheckSubtitle" class="text-xs font-bold text-slate-700 bg-slate-100 px-3 py-1 rounded-full shrink-0"></span>
+          </div>
+
+          <div id="taskCheckList" class="flex flex-col gap-3 mb-6"></div>
+
+          <button type="button" onclick="saveTaskCheck()" class="w-full py-3 rounded-lg bg-[#8c5a2b] hover:bg-[#784c22] active:scale-[0.99] text-white font-bold text-sm tracking-wide shadow-sm transition">
+            保存
+          </button>
+
+          <div class="mt-2.5 flex justify-start">
+            <button type="button" onclick="closeTaskCheckModal()" class="px-3.5 py-1.5 rounded-md bg-slate-100 hover:bg-slate-200/80 active:scale-[0.98] text-slate-700 text-xs font-medium border border-slate-300 transition">
+              閉じる
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL 2: 新しい予定を追加モーダル -->
+    <div id="addModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-5 bg-slate-900/65 backdrop-blur-[2px] modal-backdrop" onclick="closeAddModal(event)">
+      <div class="relative w-full max-w-[430px] modal-panel" onclick="event.stopPropagation()">
+        <button onclick="closeAddModal()" class="absolute -top-3 -right-2 z-20 w-9 h-9 rounded-xl bg-white hover:bg-slate-50 active:scale-95 text-slate-800 shadow-xl border border-slate-200/90 flex items-center justify-center transition" aria-label="閉じる">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+        </button>
+
+        <div class="bg-white w-full rounded-[22px] shadow-2xl border border-slate-100 overflow-hidden flex flex-col max-h-[88vh]">
+          <form id="addScheduleForm" onsubmit="handleNewScheduleSubmit(event)" class="p-6 overflow-y-auto flex-1 flex flex-col gap-4">
+            <div class="flex items-center justify-between">
+              <h3 class="text-xl font-bold text-slate-800 tracking-tight">新しい予定を追加</h3>
+              <span id="addModalBoardBadge" class="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900"></span>
+            </div>
+
+            <div>
+              <label for="addTitleInput" class="block text-xs font-bold text-slate-700 mb-1.5">予定</label>
+              <input type="text" id="addTitleInput" required placeholder="例：風呂 / カギ閉め" class="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 text-slate-800 text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-amber-500/30 focus:border-amber-600 transition" />
+            </div>
+
+            <div>
+              <label class="block text-xs font-bold text-slate-700 mb-1.5">内容</label>
+              <div id="addContentList" class="flex flex-col gap-2 mb-2.5"></div>
+              <button type="button" onclick="addNewContentRow('')" class="w-full py-2.5 rounded-lg bg-[#43a047] hover:bg-[#388e3c] active:scale-[0.99] text-white font-bold text-sm shadow-xs transition flex items-center justify-center gap-1">
+                <span>+ 内容を追加</span>
+              </button>
+            </div>
+
+            <div>
+              <div class="flex items-center justify-between mb-1.5">
+                <label for="addAssigneeSelect" class="block text-xs font-bold text-slate-700">担当 <span class="text-slate-400 font-normal">（任意）</span></label>
+                <span class="text-[11px] text-slate-400">追加者：自分</span>
+              </div>
+              <select id="addAssigneeSelect" class="w-full px-3.5 py-2.5 rounded-lg bg-white border border-slate-300 text-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500/30 focus:border-amber-600 transition"></select>
+            </div>
+
+            <div>
+              <span class="block text-xs font-bold text-slate-700 mb-2">付箋の色</span>
+              <div class="flex items-center gap-3" id="addColorSwatches">
+                <button type="button" data-color="yellow" onclick="selectAddColor('yellow')" aria-label="イエロー" class="add-color-swatch w-8 h-8 rounded-md bg-[#fef9c3] border border-slate-300 transition"></button>
+                <button type="button" data-color="blue" onclick="selectAddColor('blue')" aria-label="ブルー" class="add-color-swatch w-8 h-8 rounded-md bg-[#dbeafe] border-2 border-[#784b2a] transition"></button>
+                <button type="button" data-color="pink" onclick="selectAddColor('pink')" aria-label="ピンク" class="add-color-swatch w-8 h-8 rounded-md bg-[#fce7f3] border border-slate-300 transition"></button>
+                <button type="button" data-color="green" onclick="selectAddColor('green')" aria-label="グリーン" class="add-color-swatch w-8 h-8 rounded-md bg-[#dcfce7] border border-slate-300 transition"></button>
+              </div>
+              <input type="hidden" id="addColorInput" value="blue" />
+            </div>
+
+            <div>
+              <label for="addDateInput" class="block text-xs font-bold text-slate-700 mb-1.5">日付</label>
+              <input type="date" id="addDateInput" required onchange="syncWeekdayWithSelectedDate()" class="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 text-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500/30 focus:border-amber-600 transition" />
+            </div>
+
+            <div>
+              <label class="inline-flex items-center gap-2 cursor-pointer select-none">
+                <input type="checkbox" id="addRepeatCheckbox" onchange="toggleAddRepeatOptions()" style="accent-color: #1a73e8;" class="w-4 h-4 rounded border-slate-300 cursor-pointer" />
+                <span class="text-sm font-medium text-slate-700">繰り返し設定</span>
+              </label>
+
+              <div id="addRepeatOptionsBox" class="hidden mt-3 flex flex-col gap-3">
+                <div>
+                  <label for="addRepeatTypeSelect" class="block text-xs font-bold text-slate-700 mb-1.5">繰り返しタイプ</label>
+                  <select id="addRepeatTypeSelect" onchange="toggleRepeatTypeDetail()" class="w-full px-3.5 py-2.5 rounded-lg bg-white border border-slate-300 text-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500/30 focus:border-amber-600 transition">
+                    <option value="weekly">毎週</option>
+                    <option value="interval_days">○日おき</option>
+                  </select>
+                </div>
+
+                <div id="repeatWeeklyField">
+                  <label for="addRepeatWeekdaySelect" class="block text-xs font-bold text-slate-700 mb-1.5">曜日</label>
+                  <select id="addRepeatWeekdaySelect" class="w-full px-3.5 py-2.5 rounded-lg bg-white border border-slate-300 text-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500/30 focus:border-amber-600 transition">
+                    <option value="0">日</option>
+                    <option value="1" selected>月</option>
+                    <option value="2">火</option>
+                    <option value="3">水</option>
+                    <option value="4">木</option>
+                    <option value="5">金</option>
+                    <option value="6">土</option>
+                  </select>
+                </div>
+
+                <div id="repeatIntervalField" class="hidden">
+                  <label for="addRepeatDaysInput" class="block text-xs font-bold text-slate-700 mb-1.5">日おき</label>
+                  <input type="number" id="addRepeatDaysInput" min="1" max="365" placeholder="例：10" class="w-full px-3.5 py-2.5 rounded-lg bg-white border border-slate-300 text-slate-800 text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-amber-500/30 focus:border-amber-600 transition" />
+                </div>
+              </div>
+            </div>
+
+            <div class="pt-1">
+              <button type="submit" class="w-full py-3 rounded-lg bg-[#8c5a2b] hover:bg-[#784c22] active:scale-[0.99] text-white font-bold text-sm tracking-wide shadow-sm transition">
+                保存
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL 3: 日付詳細ポップアップ -->
+    <div id="dayDetailModal" class="hidden fixed inset-0 z-40 flex items-center justify-center p-4 bg-slate-900/55 backdrop-blur-[2px] modal-backdrop" onclick="closeDayDetailModal(event)">
+      <div class="relative w-full max-w-[430px] modal-panel" onclick="event.stopPropagation()">
+        <button onclick="closeDayDetailModal()" class="absolute -top-3 -right-2 z-10 w-9 h-9 rounded-xl bg-white hover:bg-slate-50 active:scale-95 text-slate-700 shadow-lg border border-slate-200/80 flex items-center justify-center transition" aria-label="閉じる">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+        </button>
+
+        <div class="bg-white w-full rounded-[24px] shadow-2xl border border-slate-100 p-5">
+          <div class="flex items-center justify-between mb-4 pr-6">
+            <h3 id="detailModalDateTitle" class="text-xl font-bold text-slate-800 tracking-tight"></h3>
+            <button id="detailAddBtn" class="text-xs font-bold text-sky-600 hover:bg-sky-50 px-2.5 py-1.5 rounded-lg transition flex items-center gap-1">
+              <span>＋ 追加</span>
+            </button>
+          </div>
+          <div id="detailModalContent" class="flex flex-col gap-3 max-h-[62vh] overflow-y-auto pr-0.5"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL 4: 予定の編集モーダル -->
+    <div id="editModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-5 bg-slate-900/65 backdrop-blur-[2px] modal-backdrop" onclick="closeEditModal(event)">
+      <div class="relative w-full max-w-[430px] modal-panel" onclick="event.stopPropagation()">
+        <button onclick="closeEditModal()" class="absolute -top-3 -right-2 z-20 w-9 h-9 rounded-xl bg-white hover:bg-slate-50 active:scale-95 text-slate-800 shadow-xl border border-slate-200/90 flex items-center justify-center transition" aria-label="閉じる">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+        </button>
+
+        <div class="bg-white w-full rounded-[22px] shadow-2xl border border-slate-100 overflow-hidden flex flex-col max-h-[86vh]">
+          <div class="px-5 pt-4 pb-3 border-b border-slate-200/80 flex items-center justify-between">
+            <h3 class="text-lg font-bold text-slate-800">予定の編集</h3>
+            <span id="editCreatorLabel" class="text-[11px] text-slate-400"></span>
+          </div>
+
+          <div class="p-5 overflow-y-auto flex-1 flex flex-col gap-4">
+            <input type="hidden" id="editScheduleId" />
+
+            <div>
+              <label for="editTitleInput" class="block text-xs font-bold text-slate-700 mb-1.5">予定</label>
+              <input type="text" id="editTitleInput" required class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300/90 text-slate-800 font-medium text-base focus:outline-none focus:ring-2 focus:ring-sky-400/50 focus:border-sky-400 transition" />
+            </div>
+
+            <div>
+              <label for="editAssigneeSelect" class="block text-xs font-bold text-slate-700 mb-1.5">担当 <span class="text-slate-400 font-normal">（任意）</span></label>
+              <select id="editAssigneeSelect" class="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-300/90 text-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-sky-400/50 focus:border-sky-400 transition"></select>
+            </div>
+
+            <div>
+              <label for="editDateInput" class="block text-xs font-bold text-slate-700 mb-1.5">日付</label>
+              <input type="date" id="editDateInput" required class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300/90 text-slate-800 font-medium text-base focus:outline-none focus:ring-2 focus:ring-sky-400/50 focus:border-sky-400 transition" />
+            </div>
+
+            <div>
+              <span class="block text-xs font-bold text-slate-700 mb-1.5">付箋の色</span>
+              <div class="flex items-center gap-2.5">
+                <button type="button" data-color="yellow" onclick="selectEditColor('yellow')" class="edit-color-swatch w-7 h-7 rounded-md bg-[#fef9c3] border border-slate-300 transition"></button>
+                <button type="button" data-color="blue" onclick="selectEditColor('blue')" class="edit-color-swatch w-7 h-7 rounded-md bg-[#dbeafe] border border-slate-300 transition"></button>
+                <button type="button" data-color="pink" onclick="selectEditColor('pink')" class="edit-color-swatch w-7 h-7 rounded-md bg-[#fce7f3] border border-slate-300 transition"></button>
+                <button type="button" data-color="green" onclick="selectEditColor('green')" class="edit-color-swatch w-7 h-7 rounded-md bg-[#dcfce7] border border-slate-300 transition"></button>
+              </div>
+              <input type="hidden" id="editColorInput" value="blue" />
+            </div>
+
+            <div>
+              <label class="block text-xs font-bold text-slate-700 mb-1.5">タスク</label>
+              <div id="editTasksContainer" class="flex flex-col gap-2 mb-2.5"></div>
+              <button type="button" onclick="addEditTaskRow('')" class="w-full py-2.5 rounded-xl bg-[#43a047] hover:bg-[#388e3c] active:scale-[0.99] text-white font-bold text-sm shadow-xs transition flex items-center justify-center gap-1">
+                <span>＋ タスクを追加</span>
+              </button>
+            </div>
+
+            <div id="repeatDisplayBox" class="w-full px-4 py-3.5 rounded-xl bg-slate-100/90 text-slate-600 text-sm font-medium">
+              繰り返し設定なし
+            </div>
+
+            <div class="pt-1 flex flex-col gap-2">
+              <span class="block text-xs font-bold text-slate-700">編集方法</span>
+
+              <button type="button" onclick="applyEditSingle()" class="w-full py-3 rounded-xl bg-slate-200/85 hover:bg-slate-300/80 active:scale-[0.99] text-slate-700 font-bold text-sm transition">
+                この予定だけ変更
+              </button>
+
+              <button type="button" id="btnEditFollowing" onclick="applyEditFollowing()" class="hidden w-full py-3 rounded-xl bg-slate-200/85 hover:bg-slate-300/80 active:scale-[0.99] text-slate-700 font-bold text-sm transition">
+                これ以降の予定もすべて変更
+              </button>
+
+              <button type="button" onclick="applyDeleteSingle()" class="w-full py-3 rounded-xl bg-slate-200/85 hover:bg-rose-100 hover:text-rose-700 active:scale-[0.99] text-slate-700 font-bold text-sm transition">
+                この予定だけ削除
+              </button>
+
+              <button type="button" id="btnDeleteFollowing" onclick="applyDeleteFollowing()" class="hidden w-full py-3 rounded-xl bg-slate-200/85 hover:bg-rose-100 hover:text-rose-700 active:scale-[0.99] text-slate-700 font-bold text-sm transition">
+                これ以降の予定もすべて削除
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- トースト通知 -->
+    <div id="toast" class="pointer-events-none fixed bottom-6 left-1/2 -translate-x-1/2 z-50 opacity-0 transition-opacity duration-200">
+      <div id="toastMessage" class="bg-slate-800/95 text-white text-xs font-medium px-4 py-2.5 rounded-full shadow-lg whitespace-nowrap"></div>
+    </div>
+
+  </div>
+
+  <!-- Service Worker 登録（PWA対応） -->
+  <script>
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./sw.js').catch((err) => {
+          console.warn('ServiceWorker registration failed:', err);
+        });
+      });
+    }
+  </script>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
