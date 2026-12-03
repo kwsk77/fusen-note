@@ -486,7 +486,7 @@ function renderHomeView() {
 }
 
 // =========================================================
-// ハンバーガーメニュー（ボード切り替え・長押し並び替え・作成）
+// ハンバーガーメニュー（ボード切り替え・長押し並び替え・編集・削除・作成）
 // =========================================================
 function openBoardDrawer() {
   document.getElementById('drawerUserName').textContent = getCurrentUserName();
@@ -519,25 +519,17 @@ function handleBoardPointerMove(event) {
   if (!isDraggingBoard || dragBoardIndex === null) return;
   event.preventDefault();
 
-  const clientY = event.touches ? event.touches[0].clientY : event.clientY;
-  const container = document.getElementById('boardListContainer');
-  const items = Array.from(container.querySelectorAll('[data-board-index]'));
+  const el = document.elementFromPoint(event.clientX, event.clientY);
+  const card = el?.closest('[data-board-index]');
+  if (!card) return;
 
-  for (const el of items) {
-    const rect = el.getBoundingClientRect();
-    const midY = rect.top + rect.height / 2;
-    const hoverIdx = Number(el.dataset.boardIndex);
+  const targetIndex = Number(card.dataset.boardIndex);
+  if (Number.isNaN(targetIndex) || targetIndex === dragBoardIndex) return;
 
-    if (hoverIdx !== dragBoardIndex) {
-      if ((dragBoardIndex < hoverIdx && clientY > midY) || (dragBoardIndex > hoverIdx && clientY < midY)) {
-        const moved = boards.splice(dragBoardIndex, 1)[0];
-        boards.splice(hoverIdx, 0, moved);
-        dragBoardIndex = hoverIdx;
-        renderBoardDrawerList();
-        break;
-      }
-    }
-  }
+  const moved = boards.splice(dragBoardIndex, 1)[0];
+  boards.splice(targetIndex, 0, moved);
+  dragBoardIndex = targetIndex;
+  renderBoardDrawerList();
 }
 
 function endBoardLongPress() {
@@ -546,6 +538,7 @@ function endBoardLongPress() {
     dragBoardIndex = null;
     saveUserSettingsToCloud();
     renderBoardDrawerList();
+    showToast('並び順を保存しました');
   }
   cancelBoardLongPress();
 }
@@ -564,43 +557,123 @@ function handleBoardCardClick(boardId) {
 
 function renderBoardDrawerList() {
   const container = document.getElementById('boardListContainer');
-  container.innerHTML = boards.map((board, idx) => {
-    const isSelected = board.id === activeBoardId;
-    const isDragging = isDraggingBoard && dragBoardIndex === idx;
+  if (!container) return;
+
+  container.innerHTML = boards.map((board, index) => {
+    const isActive = board.id === activeBoardId;
+    const isDragging = isDraggingBoard && dragBoardIndex === index;
     const count = schedules.filter(s => s.boardId === board.id && s.date === TODAY_STR).length;
-    const memberLabel = board.isPersonal ? '個人用' : `${board.members.length}人`;
 
     return `
       <div
-        data-board-index="${idx}"
-        onpointerdown="startBoardLongPress(${idx}, event)"
+        data-board-index="${index}"
+        onpointerdown="startBoardLongPress(${index}, event)"
         onclick="handleBoardCardClick('${board.id}')"
-        class="w-full text-left p-3 rounded-2xl border transition-all flex items-center justify-between gap-2 cursor-pointer select-none touch-none ${
+        class="w-full px-3 py-2.5 rounded-2xl border flex items-center justify-between gap-2 cursor-pointer transition ${
           isDragging
-            ? 'board-dragging'
-            : isSelected
-              ? 'bg-amber-50/90 border-amber-400 shadow-xs'
+            ? 'bg-amber-100 border-amber-500 shadow-lg scale-[1.02] z-10'
+            : isActive
+              ? 'bg-amber-50/90 border-amber-400 shadow-2xs'
               : 'bg-white hover:bg-slate-50 border-slate-200/80'
         }"
       >
         <div class="flex items-center gap-2.5 min-w-0 flex-1 pointer-events-none">
-          <span class="w-8 h-8 rounded-xl bg-white border border-slate-200/80 flex items-center justify-center text-base shrink-0">${board.icon || '📌'}</span>
-          <div class="min-w-0 flex-1">
+          <span class="text-xl shrink-0">${board.icon || '📌'}</span>
+          <div class="min-w-0">
             <div class="flex items-center gap-1.5">
               <span class="text-sm font-bold text-slate-800 truncate">${escapeHtml(board.name)}</span>
-              <span class="text-[10px] font-medium text-slate-400 shrink-0">(${memberLabel})</span>
+              ${board.isPersonal ? '<span class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-500">個人</span>' : ''}
             </div>
-            <p class="text-[11px] text-slate-500 truncate">${escapeHtml(board.description || '共有メモボード')}</p>
+            <p class="text-[11px] text-slate-400 truncate mt-0.5">${escapeHtml(board.description || '')}</p>
           </div>
         </div>
 
-        <div class="flex items-center gap-1.5 shrink-0 pointer-events-none">
-          ${count > 0 ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-sky-100 text-sky-700">今日 ${count}</span>` : ''}
-          <span class="text-slate-300 text-xs font-bold tracking-tighter">⋮⋮</span>
+        <div class="flex items-center gap-1.5 shrink-0">
+          ${count > 0 ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-sky-100 text-sky-700 pointer-events-none">今日 ${count}</span>` : ''}
+          <button
+            type="button"
+            onpointerdown="event.stopPropagation()"
+            onclick="event.stopPropagation(); openEditBoardModal('${board.id}');"
+            title="グループを編集・削除"
+            class="w-7 h-7 rounded-lg bg-slate-100 hover:bg-amber-100 text-slate-500 hover:text-amber-900 flex items-center justify-center text-xs transition"
+          >
+            ✎
+          </button>
+          <span class="text-slate-300 text-xs font-bold tracking-tighter pointer-events-none">⋮⋮</span>
         </div>
       </div>
     `;
   }).join('');
+}
+
+function openEditBoardModal(boardId) {
+  const board = boards.find(b => b.id === boardId);
+  if (!board) return;
+
+  document.getElementById('editBoardIdInput').value = board.id;
+  document.getElementById('editBoardIconInput').value = board.icon || '📌';
+  document.getElementById('editBoardNameInput').value = board.name || '';
+  document.getElementById('editBoardDescInput').value = board.description || '';
+
+  const deleteSection = document.getElementById('deleteBoardSection');
+  if (board.isPersonal || boards.length <= 1) {
+    deleteSection.classList.add('hidden');
+  } else {
+    deleteSection.classList.remove('hidden');
+  }
+
+  document.getElementById('editBoardModal').classList.remove('hidden');
+}
+
+function closeEditBoardModal(event) {
+  if (event && event.target !== event.currentTarget) return;
+  document.getElementById('editBoardModal').classList.add('hidden');
+}
+
+function saveBoardEdit(event) {
+  event.preventDefault();
+  const id = document.getElementById('editBoardIdInput').value;
+  const board = boards.find(b => b.id === id);
+  if (!board) return;
+
+  const newName = document.getElementById('editBoardNameInput').value.trim();
+  if (!newName) {
+    showToast('グループ名を入力してください');
+    return;
+  }
+
+  board.icon = document.getElementById('editBoardIconInput').value.trim() || '📌';
+  board.name = newName;
+  board.description = document.getElementById('editBoardDescInput').value.trim();
+
+  saveUserSettingsToCloud();
+  renderBoardDrawerList();
+  renderBoardHeaderBadges();
+  closeEditBoardModal();
+  showToast(`「${board.name}」を更新しました`);
+}
+
+function deleteTargetBoard() {
+  const id = document.getElementById('editBoardIdInput').value;
+  const board = boards.find(b => b.id === id);
+  if (!board || board.isPersonal || boards.length <= 1) return;
+
+  const deletedName = board.name;
+  schedules.filter(s => s.boardId === id).forEach(s => deleteSingleScheduleFromCloud(s.id));
+  schedules = schedules.filter(s => s.boardId !== id);
+  boards = boards.filter(b => b.id !== id);
+
+  if (activeBoardId === id) {
+    activeBoardId = boards[0].id;
+  }
+
+  saveUserSettingsToCloud();
+  renderBoardDrawerList();
+  renderBoardHeaderBadges();
+  renderHomeView();
+  if (currentView === 'calendar') renderCalendarView();
+  closeEditBoardModal();
+  showToast(`「${deletedName}」を削除しました`);
 }
 
 function selectBoard(boardId) {
@@ -1623,6 +1696,10 @@ Object.assign(window, {
   closeBoardDrawer,
   startBoardLongPress,
   handleBoardCardClick,
+  openEditBoardModal,
+  closeEditBoardModal,
+  saveBoardEdit,
+  deleteTargetBoard,
   selectBoard,
   createNewBoard,
   openProfileModal,

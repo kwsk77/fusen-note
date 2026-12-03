@@ -310,6 +310,60 @@
       </div>
     </div>
 
+    <!-- MODAL B1: グループ（ボード）の編集・削除モーダル -->
+    <div id="editBoardModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/65 backdrop-blur-[2px] modal-backdrop" onclick="closeEditBoardModal(event)">
+      <div class="relative w-full max-w-[410px] modal-panel" onclick="event.stopPropagation()">
+        <button onclick="closeEditBoardModal()" class="absolute -top-3 -right-2 z-20 w-9 h-9 rounded-xl bg-white hover:bg-slate-50 active:scale-95 text-slate-800 shadow-xl border border-slate-200/90 flex items-center justify-center transition" aria-label="閉じる">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+        </button>
+
+        <div class="bg-white w-full rounded-[22px] shadow-2xl border border-slate-100 overflow-hidden flex flex-col">
+          <form onsubmit="saveBoardEdit(event)" class="p-6 flex flex-col gap-4">
+            <div>
+              <h3 class="text-xl font-bold text-slate-800 tracking-tight">グループの編集</h3>
+              <p class="text-xs text-slate-400 mt-1">グループ名やアイコン・用途メモを変更できます</p>
+            </div>
+
+            <input type="hidden" id="editBoardIdInput" />
+
+            <div>
+              <label for="editBoardIconInput" class="block text-xs font-bold text-slate-700 mb-1.5">アイコン（絵文字1文字）</label>
+              <div class="flex items-center gap-2">
+                <input type="text" id="editBoardIconInput" maxlength="2" class="w-16 px-3 py-2 rounded-xl border border-slate-300 text-center text-lg focus:outline-none focus:border-amber-600" />
+                <div class="flex items-center gap-1 flex-wrap">
+                  <button type="button" onclick="document.getElementById('editBoardIconInput').value='🏠'" class="w-8 h-8 rounded-lg border border-slate-200 hover:bg-slate-50">🏠</button>
+                  <button type="button" onclick="document.getElementById('editBoardIconInput').value='🏀'" class="w-8 h-8 rounded-lg border border-slate-200 hover:bg-slate-50">🏀</button>
+                  <button type="button" onclick="document.getElementById('editBoardIconInput').value='📋'" class="w-8 h-8 rounded-lg border border-slate-200 hover:bg-slate-50">📋</button>
+                  <button type="button" onclick="document.getElementById('editBoardIconInput').value='💼'" class="w-8 h-8 rounded-lg border border-slate-200 hover:bg-slate-50">💼</button>
+                  <button type="button" onclick="document.getElementById('editBoardIconInput').value='✈️'" class="w-8 h-8 rounded-lg border border-slate-200 hover:bg-slate-50">✈️</button>
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <label for="editBoardNameInput" class="block text-xs font-bold text-slate-700 mb-1.5">グループ名</label>
+              <input type="text" id="editBoardNameInput" required maxlength="20" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-slate-800 text-sm font-bold focus:outline-none focus:ring-2 focus:ring-amber-500/30 focus:border-amber-600 transition" />
+            </div>
+
+            <div>
+              <label for="editBoardDescInput" class="block text-xs font-bold text-slate-700 mb-1.5">用途メモ（説明）</label>
+              <input type="text" id="editBoardDescInput" maxlength="40" placeholder="例：家事の担当・ゴミ出し" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500/30 focus:border-amber-600 transition" />
+            </div>
+
+            <button type="submit" class="w-full py-3 rounded-xl bg-[#8c5a2b] hover:bg-[#784c22] active:scale-[0.99] text-white font-bold text-sm tracking-wide shadow-sm transition">
+              変更を保存
+            </button>
+
+            <div id="deleteBoardSection" class="pt-3 border-t border-slate-100">
+              <button type="button" onclick="deleteTargetBoard()" class="w-full py-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 font-bold text-xs transition">
+                このグループを削除する
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+
     <!-- MODAL 0: 共有メンバー・招待コードモーダル -->
     <div id="shareModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/65 backdrop-blur-[2px] modal-backdrop" onclick="closeShareModal(event)">
       <div class="relative w-full max-w-[430px] modal-panel" onclick="event.stopPropagation()">
