@@ -751,9 +751,32 @@ function closeProfileModal(event) {
 function handleProfileImageUpload(event) {
   const file = event.target.files?.[0];
   if (!file) return;
-  const objectUrl = URL.createObjectURL(file);
-  draftProfileState.imageUrl = objectUrl;
-  updateProfilePreview();
+
+  const reader = new FileReader();
+  reader.onload = function (e) {
+    const img = new Image();
+    img.onload = function () {
+      // Firestoreや端末に永続保存できるよう160x160pxに自動リサイズ＆圧縮
+      const canvas = document.createElement('canvas');
+      const maxSize = 160;
+      canvas.width = maxSize;
+      canvas.height = maxSize;
+      const ctx = canvas.getContext('2d');
+
+      // 中央正方形トリミング
+      const minSide = Math.min(img.width, img.height);
+      const sx = (img.width - minSide) / 2;
+      const sy = (img.height - minSide) / 2;
+
+      ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, maxSize, maxSize);
+      const compressedDataUrl = canvas.toDataURL('image/jpeg', 0.8);
+
+      draftProfileState.imageUrl = compressedDataUrl;
+      updateProfilePreview();
+    };
+    img.src = e.target.result;
+  };
+  reader.readAsDataURL(file);
 }
 
 function clearProfileImage() {
