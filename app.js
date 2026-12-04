@@ -130,10 +130,9 @@ let dragBoardIndex = null;
 let longPressTimer = null;
 let isDraggingBoard = false;
 
-// 長押しドラッグ並び替え用ステート（今日の付箋）
-let dragNoteIndex = null;
+// 長押し選択→タップ貼り換え用ステート（今日の付箋）
+let selectedSwapNoteId = null;
 let noteLongPressTimer = null;
-let isDraggingNote = false;
 let noteStartX = 0;
 let noteStartY = 0;
 let noteSuppressNextClick = false;
@@ -604,6 +603,10 @@ function renderHomeView() {
     .filter(s => s.date === TODAY_STR)
     .sort((a, b) => (a.order ?? 9999) - (b.order ?? 9999) || a.id.localeCompare(b.id));
 
+  if (selectedSwapNoteId && !todayItems.some(i => i.id === selectedSwapNoteId)) {
+    selectedSwapNoteId = null;
+  }
+
   if (todayItems.length === 0) {
     todayContainer.innerHTML = `
       <div class="rounded-2xl border border-dashed border-slate-300/90 bg-white/60 p-6 text-center">
@@ -613,7 +616,8 @@ function renderHomeView() {
     `;
   } else {
     todayContainer.innerHTML = todayItems.map((item, index) => {
-      const isDragging = isDraggingNote && dragNoteIndex === index;
+      const isSelected = selectedSwapNoteId === item.id;
+      const isSwapTarget = selectedSwapNoteId && !isSelected;
       const validTasks = (item.tasks || []).filter(t => t.text && t.text.trim() !== '');
       const doneCount = validTasks.filter(t => t.done).length;
       const taskBadge = validTasks.length > 0
@@ -628,22 +632,33 @@ function renderHomeView() {
         ? `<span class="text-[10px] text-slate-500/90">追加：${escapeHtml(item.createdBy)}</span>`
         : '';
 
+      const swapGuideBadge = isSelected
+        ? `<span class="text-[10px] font-bold text-white bg-amber-600 px-2 py-0.5 rounded-full shadow-2xs">✋ 移動中（移動先をタップ）</span>`
+        : isSwapTarget
+          ? `<span class="text-[10px] font-bold text-amber-900 bg-amber-200/90 px-2 py-0.5 rounded-full">⇅ ここへ入れ替え</span>`
+          : '';
+
       return `
         <div
           data-note-index="${index}"
-          ontouchstart="startNoteTouchLongPress(${index}, event)"
-          onmousedown="startNoteMouseLongPress(${index}, event)"
+          ontouchstart="startNoteTouchLongPress('${item.id}', event)"
+          onmousedown="startNoteMouseLongPress('${item.id}', event)"
           oncontextmenu="return false;"
           onclick="handleNoteCardClick('${item.id}')"
           style="-webkit-user-select: none; user-select: none; -webkit-touch-callout: none;"
           class="sticky-note ${getNoteColorClass(item.color)} px-5 py-4 flex items-center justify-between gap-3 cursor-pointer select-none transition-all duration-150 ${
-            isDragging ? 'scale-[1.03] -rotate-1 shadow-2xl ring-2 ring-amber-500/80 z-20 opacity-95' : ''
+            isSelected
+              ? 'scale-[1.03] -rotate-1 shadow-2xl ring-2 ring-amber-500 z-10'
+              : isSwapTarget
+                ? 'ring-2 ring-dashed ring-amber-400/80 opacity-95'
+                : ''
           }"
         >
           <div class="flex-1 min-w-0 pointer-events-none">
             <div class="flex items-center gap-2 flex-wrap">
               <span class="text-[20px] font-bold text-slate-700 tracking-tight truncate">${escapeHtml(item.title)}</span>
               ${taskBadge}
+              ${swapGuideBadge}
             </div>
             <div class="flex items-center gap-2 flex-wrap mt-1.5">
               ${assigneeBadge}
@@ -696,7 +711,7 @@ function renderHomeView() {
 }
 
 // =========================================================
-// 今日の付箋 長押しドラッグ並び替え（上下スワップ方式）
+// 今日の付箋 長押し選択 → タップで入れ替え
 // =========================================================
 function getSortedTodayItems() {
   return getBoardSchedules()
@@ -704,18 +719,19 @@ function getSortedTodayItems() {
     .sort((a, b) => (a.order ?? 9999) - (b.order ?? 9999) || a.id.localeCompare(b.id));
 }
 
-function activateNoteDrag(index) {
-  isDraggingNote = true;
+function selectNoteForSwap(scheduleId) {
   noteSuppressNextClick = true;
-  dragNoteIndex = index;
-
-  const container = document.getElementById('todayStickyList');
-  if (container) container.style.touchAction = 'none';
+  selectedSwapNoteId = scheduleId;
   if (navigator.vibrate) navigator.vibrate(25);
   renderHomeView();
+  showToast('入れ替えたい場所の付箋をタップしてください');
+
+  setTimeout(() => {
+    noteSuppressNextClick = false;
+  }, 300);
 }
 
-function startNoteTouchLongPress(index, event) {
+function startNoteTouchLongPress(scheduleId, event) {
   if (!event.touches || event.touches.length !== 1) return;
   cancelNoteLongPress();
 
@@ -724,11 +740,11 @@ function startNoteTouchLongPress(index, event) {
   noteStartY = touch.clientY;
 
   noteLongPressTimer = setTimeout(() => {
-    activateNoteDrag(index);
-  }, 250);
+    selectNoteForSwap(scheduleId);
+  }, 280);
 }
 
-function startNoteMouseLongPress(index, event) {
+function startNoteMouseLongPress(scheduleId, event) {
   if (event.button !== 0) return;
   cancelNoteLongPress();
 
@@ -736,67 +752,13 @@ function startNoteMouseLongPress(index, event) {
   noteStartY = event.clientY;
 
   noteLongPressTimer = setTimeout(() => {
-    activateNoteDrag(index);
-  }, 250);
+    selectNoteForSwap(scheduleId);
+  }, 280);
 }
 
-function updateNoteDragMove(clientX, clientY) {
-  // 長押し確定前に指が大きく動いたら通常の画面スクロールとみなしてキャンセル
-  if (!isDraggingNote && noteLongPressTimer) {
-    if (Math.hypot(clientX - noteStartX, clientY - noteStartY) > 12) {
-      cancelNoteLongPress();
-    }
-    return;
-  }
-
-  if (!isDraggingNote || dragNoteIndex === null) return;
-
-  const container = document.getElementById('todayStickyList');
-  if (!container) return;
-
-  const cards = Array.from(container.querySelectorAll('[data-note-index]'));
-  const items = getSortedTodayItems();
-
-  for (let i = 0; i < cards.length; i++) {
-    if (i === dragNoteIndex) continue;
-    const rect = cards[i].getBoundingClientRect();
-    const midY = rect.top + rect.height / 2;
-
-    if ((i < dragNoteIndex && clientY < midY) || (i > dragNoteIndex && clientY > midY)) {
-      const moved = items.splice(dragNoteIndex, 1)[0];
-      items.splice(i, 0, moved);
-      items.forEach((item, idx) => {
-        item.order = idx;
-      });
-      dragNoteIndex = i;
-      renderHomeView();
-      if (navigator.vibrate) navigator.vibrate(15);
-      break;
-    }
-  }
-}
-
-function endNoteLongPress() {
-  cancelNoteLongPress();
-
-  const container = document.getElementById('todayStickyList');
-  if (container) container.style.touchAction = '';
-
-  if (isDraggingNote) {
-    isDraggingNote = false;
-    dragNoteIndex = null;
-
-    const items = getSortedTodayItems();
-    items.forEach((item, idx) => {
-      item.order = idx;
-      saveSingleScheduleToCloud(item);
-    });
-    renderHomeView();
-    showToast('付箋を貼り換えました');
-
-    setTimeout(() => {
-      noteSuppressNextClick = false;
-    }, 200);
+function checkNoteLongPressCancelOnMove(clientX, clientY) {
+  if (noteLongPressTimer && Math.hypot(clientX - noteStartX, clientY - noteStartY) > 12) {
+    cancelNoteLongPress();
   }
 }
 
@@ -808,7 +770,37 @@ function cancelNoteLongPress() {
 }
 
 function handleNoteCardClick(scheduleId) {
-  if (isDraggingNote || noteSuppressNextClick) return;
+  if (noteSuppressNextClick) return;
+
+  // 長押し選択中の場合：タップした付箋と入れ替え（同じ付箋なら解除）
+  if (selectedSwapNoteId) {
+    if (selectedSwapNoteId === scheduleId) {
+      selectedSwapNoteId = null;
+      renderHomeView();
+      showToast('移動をキャンセルしました');
+      return;
+    }
+
+    const items = getSortedTodayItems();
+    const fromIdx = items.findIndex(i => i.id === selectedSwapNoteId);
+    const toIdx = items.findIndex(i => i.id === scheduleId);
+
+    if (fromIdx !== -1 && toIdx !== -1) {
+      const moved = items.splice(fromIdx, 1)[0];
+      items.splice(toIdx, 0, moved);
+      items.forEach((item, idx) => {
+        item.order = idx;
+        saveSingleScheduleToCloud(item);
+      });
+      if (navigator.vibrate) navigator.vibrate(15);
+      showToast('付箋を入れ替えました');
+    }
+
+    selectedSwapNoteId = null;
+    renderHomeView();
+    return;
+  }
+
   openTaskCheckModal(scheduleId);
 }
 
@@ -2266,46 +2258,41 @@ function applyDeleteFollowing() {
 window.addEventListener('touchmove', (e) => {
   if (!e.touches || e.touches.length === 0) return;
   const t = e.touches[0];
-  if (isDraggingNote && e.cancelable) {
-    e.preventDefault();
-  }
-  updateNoteDragMove(t.clientX, t.clientY);
-}, { passive: false });
+  checkNoteLongPressCancelOnMove(t.clientX, t.clientY);
+}, { passive: true });
 
 window.addEventListener('mousemove', (e) => {
-  updateNoteDragMove(e.clientX, e.clientY);
+  checkNoteLongPressCancelOnMove(e.clientX, e.clientY);
 });
 
 window.addEventListener('pointermove', (e) => {
   handleBoardPointerMove(e);
-  if (isDraggingNote) {
-    updateNoteDragMove(e.clientX, e.clientY);
-  }
-}, { passive: false });
+  checkNoteLongPressCancelOnMove(e.clientX, e.clientY);
+});
 
 window.addEventListener('touchend', () => {
   endBoardLongPress();
-  endNoteLongPress();
+  cancelNoteLongPress();
 });
 
 window.addEventListener('touchcancel', () => {
   endBoardLongPress();
-  endNoteLongPress();
+  cancelNoteLongPress();
 });
 
 window.addEventListener('mouseup', () => {
   endBoardLongPress();
-  endNoteLongPress();
+  cancelNoteLongPress();
 });
 
 window.addEventListener('pointerup', () => {
   endBoardLongPress();
-  endNoteLongPress();
+  cancelNoteLongPress();
 });
 
 window.addEventListener('pointercancel', () => {
   endBoardLongPress();
-  endNoteLongPress();
+  cancelNoteLongPress();
 });
 
 // HTMLのinlineイベントハンドラからモジュール関数を参照できるよう公開
