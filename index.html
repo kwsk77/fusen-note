@@ -140,7 +140,7 @@
         <!-- 今後の予定（直近4件・閲覧専用白紙メモ） -->
         <div class="bg-white/95 rounded-[22px] shadow-sm border border-slate-200/80 px-4 py-3.5 flex flex-col">
           <div class="flex items-center justify-between mb-1.5">
-            <span class="text-xs font-bold text-slate-500">今後の予定（直近4件）</span>
+            <span class="text-xs font-bold text-slate-500">今後の予定</span>
             <button type="button" onclick="switchView('calendar')" class="text-[11px] font-bold text-sky-600 hover:underline">
               カレンダーで全件見る →
             </button>
@@ -263,6 +263,25 @@
                 </button>
               </div>
             </div>
+          </div>
+
+          <!-- 今日の予定ポップアップ通知設定 -->
+          <div class="px-4 pt-3 pb-5 border-t border-slate-100 bg-slate-50/60">
+            <div class="flex items-center justify-between">
+              <div class="flex items-center gap-1.5">
+                <span class="text-sm">🔔</span>
+                <span class="text-xs font-bold text-slate-700">今日の予定リマインダー</span>
+              </div>
+              <label class="relative inline-flex items-center cursor-pointer">
+                <input type="checkbox" id="notifEnabledToggle" onchange="toggleNotificationEnabled(this.checked)" class="sr-only peer" />
+                <div class="w-10 h-5 bg-slate-300 rounded-full peer peer-checked:bg-[#8c5a2b] after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:after:translate-x-5"></div>
+              </label>
+            </div>
+            <p id="notifSummaryText" class="text-[11px] text-slate-500 mt-1">オフ（未完了の今日の予定を通知）</p>
+            <button type="button" onclick="openNotificationModal()" class="mt-2.5 w-full py-2 px-3 rounded-xl bg-white hover:bg-amber-50/70 text-slate-700 border border-slate-200/90 text-xs font-bold shadow-2xs flex items-center justify-between transition">
+              <span>⏰ 通知する回数・時間帯を設定</span>
+              <span class="text-slate-400">›</span>
+            </button>
           </div>
         </div>
 
@@ -709,6 +728,75 @@
     <!-- トースト通知 -->
     <div id="toast" class="pointer-events-none fixed bottom-6 left-1/2 -translate-x-1/2 z-50 opacity-0 transition-opacity duration-200">
       <div id="toastMessage" class="bg-slate-800/95 text-white text-xs font-medium px-4 py-2.5 rounded-full shadow-lg whitespace-nowrap"></div>
+    </div>
+
+    <!-- アプリ内リッチポップアップ通知バナー -->
+    <div id="inAppNotifPopup" class="hidden fixed top-4 left-1/2 -translate-x-1/2 z-[70] w-[92vw] max-w-[420px] bg-white/95 backdrop-blur-md rounded-2xl shadow-2xl border-2 border-amber-400 p-4 transition-all">
+      <div class="flex items-start justify-between gap-2">
+        <div class="flex items-center gap-2">
+          <span class="w-8 h-8 rounded-xl bg-amber-100 text-amber-800 flex items-center justify-center text-base shrink-0">🔔</span>
+          <div>
+            <p id="inAppNotifTitle" class="text-xs font-bold text-amber-900">今日の予定リマインダー</p>
+            <p id="inAppNotifSubtitle" class="text-[11px] text-slate-500">未完了の予定があります</p>
+          </div>
+        </div>
+        <button type="button" onclick="closeInAppNotifPopup()" class="w-7 h-7 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center text-xs font-bold">✕</button>
+      </div>
+      <div id="inAppNotifBody" class="mt-2.5 p-2.5 rounded-xl bg-amber-50/70 border border-amber-200/70 text-xs font-bold text-slate-800 leading-relaxed"></div>
+    </div>
+
+    <!-- MODAL N1: 通知回数・時間帯設定モーダル -->
+    <div id="notificationModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/65 backdrop-blur-[2px] modal-backdrop" onclick="closeNotificationModal(event)">
+      <div class="relative w-full max-w-[410px] modal-panel" onclick="event.stopPropagation()">
+        <button onclick="closeNotificationModal()" class="absolute -top-3 -right-2 z-20 w-9 h-9 rounded-xl bg-white hover:bg-slate-50 active:scale-95 text-slate-800 shadow-xl border border-slate-200/90 flex items-center justify-center transition" aria-label="閉じる">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+        </button>
+
+        <div class="bg-white w-full rounded-[22px] shadow-2xl border border-slate-100 overflow-hidden flex flex-col max-h-[86vh]">
+          <form onsubmit="saveNotificationSettings(event)" class="p-6 overflow-y-auto flex-1 flex flex-col gap-4">
+            <div>
+              <h3 class="text-xl font-bold text-slate-800 tracking-tight">🔔 通知の回数・時間帯設定</h3>
+              <p class="text-xs text-slate-400 mt-1">指定した時刻になると、その日の未完了の予定をポップアップでお知らせします</p>
+            </div>
+
+            <div class="flex items-center justify-between p-3.5 rounded-2xl bg-amber-50/70 border border-amber-200/80">
+              <div>
+                <span class="block text-sm font-bold text-slate-800">リマインダー通知</span>
+                <span class="block text-[11px] text-slate-500">ONにすると設定時刻に通知します</span>
+              </div>
+              <label class="relative inline-flex items-center cursor-pointer">
+                <input type="checkbox" id="modalNotifEnabledToggle" class="sr-only peer" />
+                <div class="w-11 h-6 bg-slate-300 rounded-full peer peer-checked:bg-[#8c5a2b] after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:after:translate-x-5"></div>
+              </label>
+            </div>
+
+            <div>
+              <label for="notifCountSelect" class="block text-xs font-bold text-slate-700 mb-1.5">1日の通知回数</label>
+              <select id="notifCountSelect" onchange="renderNotifTimeInputs()" class="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-300 text-slate-800 text-sm font-bold focus:outline-none focus:border-amber-600">
+                <option value="1">1回</option>
+                <option value="2">2回</option>
+                <option value="3">3回</option>
+                <option value="4">4回</option>
+                <option value="5">5回</option>
+              </select>
+            </div>
+
+            <div>
+              <span class="block text-xs font-bold text-slate-700 mb-1.5">各回の通知時刻（各自設定）</span>
+              <div id="notifTimeInputsContainer" class="flex flex-col gap-2"></div>
+            </div>
+
+            <div class="flex flex-col gap-2 pt-1">
+              <button type="submit" class="w-full py-3 rounded-xl bg-[#8c5a2b] hover:bg-[#784c22] active:scale-[0.99] text-white font-bold text-sm tracking-wide shadow-sm transition">
+                通知設定を保存
+              </button>
+              <button type="button" onclick="triggerTestNotification()" class="w-full py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200/80 text-slate-700 font-bold text-xs transition">
+                🔔 テスト通知を今すぐ表示してみる
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
     </div>
 
   </div>

@@ -117,6 +117,14 @@ let draftTasks = [];
 let draftProfileState = { emoji: '', color: 'bg-amber-500', imageUrl: '' };
 let aggregatedFilter = 'mine';
 
+// 通知リマインダー設定（回数・時間帯・ON/OFF）
+let notificationSettings = JSON.parse(localStorage.getItem('fusen_notification_settings') || 'null') || {
+  enabled: false,
+  count: 2,
+  times: ['08:00', '19:00', '12:00', '15:00', '21:00']
+};
+let notificationCheckTimer = null;
+
 // 長押しドラッグ並び替え用ステート
 let dragBoardIndex = null;
 let longPressTimer = null;
@@ -133,6 +141,8 @@ async function initApp() {
   renderBoardHeaderBadges();
   renderHomeView();
   renderCalendarView();
+  updateNotificationDrawerUI();
+  startNotificationScheduler();
 
   // URLパラメータの招待コード自動参加チェック (?invite=XXXX-0000)
   const urlParams = new URLSearchParams(window.location.search);
@@ -186,6 +196,11 @@ async function initFirebaseSync(inviteParam) {
                 activeBoardId = defaultHomeBoardId;
                 window.__hasAppliedInitialHomeBoard = true;
               }
+            }
+            if (data.notificationSettings) {
+              notificationSettings = { ...notificationSettings, ...data.notificationSettings };
+              localStorage.setItem('fusen_notification_settings', JSON.stringify(notificationSettings));
+              updateNotificationDrawerUI();
             }
             if (!boards.some(b => b.id === activeBoardId)) {
               activeBoardId = boards[0].id;
@@ -379,7 +394,7 @@ async function saveUserSettingsToCloud() {
   if (!isCloudEnabled || !db || !currentUser) return;
   try {
     const userDocRef = doc(db, 'users', currentUser.uid);
-    await setDoc(userDocRef, { userProfile, boards, defaultHomeBoardId }, { merge: true });
+    await setDoc(userDocRef, { userProfile, boards, defaultHomeBoardId, notificationSettings }, { merge: true });
   } catch (e) {
     console.error('Failed to save user settings:', e);
   }
@@ -669,8 +684,202 @@ function openBoardDrawer() {
   document.getElementById('drawerUserName').textContent = getCurrentUserName();
   document.getElementById('drawerUserBio').textContent = userProfile.bio || '全ボード共通プロフィール';
   applyAvatarElement(document.getElementById('drawerUserAvatar'), userProfile);
+  updateNotificationDrawerUI();
   renderBoardDrawerList();
   document.getElementById('boardDrawer').classList.remove('hidden');
+}
+
+// =========================================================
+// 今日の予定ポップアップ通知機能（ON/OFF・回数・時間帯設定）
+// =========================================================
+function updateNotificationDrawerUI() {
+  const toggleEl = document.getElementById('notifEnabledToggle');
+  const summaryEl = document.getElementById('notifSummaryText');
+  if (!toggleEl || !summaryEl) return;
+
+  toggleEl.checked = !!notificationSettings.enabled;
+  if (notificationSettings.enabled) {
+    const activeTimes = (notificationSettings.times || []).slice(0, notificationSettings.count).join(' / ');
+    summaryEl.textContent = `ON（1日${notificationSettings.count}回：${activeTimes}）`;
+  } else {
+    summaryEl.textContent = 'オフ（未完了の今日の予定を通知）';
+  }
+}
+
+async function requestBrowserNotificationPermission() {
+  if (!('Notification' in window)) return false;
+  if (Notification.permission === 'granted') return true;
+  if (Notification.permission !== 'denied') {
+    const res = await Notification.requestPermission();
+    return res === 'granted';
+  }
+  return false;
+}
+
+async function toggleNotificationEnabled(isEnabled) {
+  if (isEnabled) {
+    await requestBrowserNotificationPermission();
+  }
+  notificationSettings.enabled = isEnabled;
+  localStorage.setItem('fusen_notification_settings', JSON.stringify(notificationSettings));
+  saveUserSettingsToCloud();
+  updateNotificationDrawerUI();
+  showToast(isEnabled ? '今日の予定リマインダーをONにしました' : 'リマインダー通知をOFFにしました');
+}
+
+function openNotificationModal() {
+  closeBoardDrawer();
+  document.getElementById('modalNotifEnabledToggle').checked = !!notificationSettings.enabled;
+  document.getElementById('notifCountSelect').value = String(notificationSettings.count || 2);
+  renderNotifTimeInputs();
+  document.getElementById('notificationModal').classList.remove('hidden');
+}
+
+function closeNotificationModal(event) {
+  if (event && event.target !== event.currentTarget) return;
+  document.getElementById('notificationModal').classList.add('hidden');
+}
+
+function renderNotifTimeInputs() {
+  const count = Number(document.getElementById('notifCountSelect').value) || 1;
+  const container = document.getElementById('notifTimeInputsContainer');
+  const defaults = ['08:00', '19:00', '12:00', '15:00', '21:00'];
+
+  let html = '';
+  for (let i = 0; i < count; i++) {
+    const val = (notificationSettings.times && notificationSettings.times[i]) || defaults[i] || '12:00';
+    html += `
+      <div class="flex items-center justify-between gap-3 px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200/80">
+        <span class="text-xs font-bold text-slate-600">${i + 1}回目の通知時刻</span>
+        <input
+          type="time"
+          value="${val}"
+          required
+          class="notif-time-input px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-sm font-bold text-slate-800 focus:outline-none focus:border-amber-600"
+        />
+      </div>
+    `;
+  }
+  container.innerHTML = html;
+}
+
+async function saveNotificationSettings(event) {
+  event.preventDefault();
+  const enabled = document.getElementById('modalNotifEnabledToggle').checked;
+  const count = Number(document.getElementById('notifCountSelect').value) || 1;
+  const inputs = Array.from(document.querySelectorAll('.notif-time-input'));
+  const selectedTimes = inputs.map(inp => inp.value || '08:00');
+
+  const mergedTimes = [...(notificationSettings.times || ['08:00', '19:00', '12:00', '15:00', '21:00'])];
+  selectedTimes.forEach((t, idx) => { mergedTimes[idx] = t; });
+
+  if (enabled) {
+    await requestBrowserNotificationPermission();
+  }
+
+  notificationSettings = {
+    enabled,
+    count,
+    times: mergedTimes
+  };
+
+  localStorage.setItem('fusen_notification_settings', JSON.stringify(notificationSettings));
+  saveUserSettingsToCloud();
+  updateNotificationDrawerUI();
+  closeNotificationModal();
+  showToast('通知の回数・時間帯を保存しました');
+}
+
+function getTodayPendingSchedulesForNotification() {
+  const todayStr = getTodayDateStr();
+  return schedules.filter(s => s.date === todayStr && !s.isDone);
+}
+
+function showInAppNotificationPopup(title, subtitle, bodyLines) {
+  const popup = document.getElementById('inAppNotifPopup');
+  if (!popup) return;
+  document.getElementById('inAppNotifTitle').textContent = title;
+  document.getElementById('inAppNotifSubtitle').textContent = subtitle;
+  document.getElementById('inAppNotifBody').innerHTML = bodyLines.map(line => `<div>・${escapeHtml(line)}</div>`).join('');
+  popup.classList.remove('hidden');
+}
+
+function closeInAppNotifPopup() {
+  const popup = document.getElementById('inAppNotifPopup');
+  if (popup) popup.classList.add('hidden');
+}
+
+async function fireTodayScheduleNotification(timeLabel, isTest = false) {
+  const pendingItems = getTodayPendingSchedulesForNotification();
+  if (!isTest && pendingItems.length === 0) return;
+
+  const lines = pendingItems.length > 0
+    ? pendingItems.map(item => {
+        const b = boards.find(bd => bd.id === item.boardId);
+        const boardTag = b ? `[${b.name}] ` : '';
+        return `${boardTag}${item.title}${item.assignee ? `（担当:${item.assignee}）` : ''}`;
+      })
+    : ['今日の未完了の予定はありません（テスト表示）'];
+
+  const title = isTest ? '🔔 テスト通知：今日の予定' : `🔔 今日の予定リマインダー（${timeLabel}）`;
+  const subtitle = pendingItems.length > 0
+    ? `未完了の付箋が ${pendingItems.length} 件あります`
+    : 'すべての予定が完了しています';
+
+  // 1. アプリ内リッチポップアップ表示
+  showInAppNotificationPopup(title, subtitle, lines);
+
+  // 2. OS・ブラウザ標準通知（許可されている場合）
+  if ('Notification' in window && Notification.permission === 'granted') {
+    const bodyText = lines.join('\n');
+    try {
+      const reg = await navigator.serviceWorker?.getRegistration();
+      if (reg && reg.showNotification) {
+        await reg.showNotification(title, {
+          body: bodyText,
+          icon: './icon-512.png',
+          badge: './icon-512.png',
+          tag: 'fusen-daily-reminder'
+        });
+      } else {
+        new Notification(title, { body: bodyText, icon: './icon-512.png' });
+      }
+    } catch (e) {
+      console.warn('Browser notification error:', e);
+    }
+  }
+}
+
+function triggerTestNotification() {
+  fireTodayScheduleNotification('テスト', true);
+}
+
+function startNotificationScheduler() {
+  if (notificationCheckTimer) clearInterval(notificationCheckTimer);
+
+  const checkNow = () => {
+    if (!notificationSettings.enabled) return;
+
+    const now = new Date();
+    const todayStr = getTodayDateStr();
+    const hh = String(now.getHours()).padStart(2, '0');
+    const mm = String(now.getMinutes()).padStart(2, '0');
+    const currentHHMM = `${hh}:${mm}`;
+
+    const activeTimes = (notificationSettings.times || []).slice(0, notificationSettings.count);
+    activeTimes.forEach((targetTime, idx) => {
+      if (targetTime === currentHHMM) {
+        const firedKey = `fusen_notif_fired_${todayStr}_${idx}_${targetTime}`;
+        if (!localStorage.getItem(firedKey)) {
+          localStorage.setItem(firedKey, '1');
+          fireTodayScheduleNotification(targetTime, false);
+        }
+      }
+    });
+  };
+
+  checkNow();
+  notificationCheckTimer = setInterval(checkNow, 15000);
 }
 
 function closeBoardDrawer(event) {
@@ -1952,6 +2161,13 @@ Object.assign(window, {
   closeAggregatedModal,
   setAggregatedFilter,
   jumpToBoardAndCheck,
+  toggleNotificationEnabled,
+  openNotificationModal,
+  closeNotificationModal,
+  renderNotifTimeInputs,
+  saveNotificationSettings,
+  triggerTestNotification,
+  closeInAppNotifPopup,
   openShareModal,
   closeShareModal,
   removeMember,
