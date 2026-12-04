@@ -4,7 +4,7 @@
 --walnut-dark: #3d281c;
 }
 
-{
+*{
 box-sizing: border-box;
 -webkit-tap-highlight-color: transparent;
 }
