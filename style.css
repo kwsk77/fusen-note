@@ -1,3 +1,7 @@
+/* =========================================================
+FUSEN NOTE - 本番用スタイルシート (style.css)
+========================================================= */
+
 :root {
 --paper-bg: #f8fafc;
 --grid-color: #e2e8f0;
@@ -10,107 +14,176 @@ box-sizing: border-box;
 }
 
 body {
-font-family: 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif;
-background-color: #cbd5e1;
+font-family: 'Noto Sans JP', 'M PLUS Rounded 1c', sans-serif;
+background-color: #e2e8f0;
+color: #1e293b;
 margin: 0;
 padding: 0;
+min-height: 100vh;
 display: flex;
 justify-content: center;
-min-height: 100vh;
+align-items: flex-start;
 }
 
 /* 方眼紙背景 */
 .graph-paper {
 background-color: var(--paper-bg);
 background-image:
-linear-gradient(to right, rgba(203, 213, 225, 0.45) 1px, transparent 1px),
-linear-gradient(to bottom, rgba(203, 213, 225, 0.45) 1px, transparent 1px);
+linear-gradient(to right, var(--grid-color) 1px, transparent 1px),
+linear-gradient(to bottom, var(--grid-color) 1px, transparent 1px);
 background-size: 20px 20px;
+background-position: -1px -1px;
 }
 
-/* 本物の無垢ウォルナット材の年輪・木目テクスチャ */
+/* ダークウォールナット木目ヘッダー */
 .walnut-header {
-background-color: #3e2516;
+background-color: var(--walnut-dark);
 background-image:
-linear-gradient(
-180deg,
-rgba(255, 226, 195, 0.16) 0%,
-rgba(255, 255, 255, 0.02) 20%,
-rgba(0, 0, 0, 0) 60%,
-rgba(15, 7, 3, 0.48) 100%
+radial-gradient(ellipse at 20% 50%, rgba(255, 255, 255, 0.06) 0%, transparent 60%),
+repeating-linear-gradient(
+92deg,
+rgba(26, 15, 9, 0.35) 0px,
+rgba(26, 15, 9, 0.35) 2px,
+transparent 2px,
+transparent 9px,
+rgba(78, 52, 36, 0.25) 9px,
+rgba(78, 52, 36, 0.25) 14px
 ),
-url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='360' height='120' viewBox='0 0 360 120'%3E%3Cdefs%3E%3Cfilter id='woodGrain' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.014 0.14' numOctaves='4' seed='7' result='noise'/%3E%3CfeColorMatrix type='matrix' values='0.35 0 0 0 0.14 0.18 0 0 0 0.07 0.08 0 0 0 0.03 0 0 0 0.85 0' in='noise' result='coloredWood'/%3E%3C/filter%3E%3C/defs%3E%3Crect width='360' height='120' fill='%234a2d1b'/%3E%3Crect width='360' height='120' filter='url(%23woodGrain)'/%3E%3Cg fill='none' stroke='%23231208' stroke-opacity='0.4'%3E%3Cpath d='M-20,22 Q90,8 190,26 T380,20' stroke-width='2.2'/%3E%3Cpath d='M-20,38 Q110,18 210,42 T380,34' stroke-width='1.4'/%3E%3Cpath d='M-20,56 Q80,74 200,52 T380,60' stroke-width='2.6'/%3E%3Cpath d='M-20,76 Q130,94 230,72 T380,78' stroke-width='1.6'/%3E%3Cpath d='M-20,96 Q95,82 220,98 T380,92' stroke-width='2.1'/%3E%3Cellipse cx='145' cy='54' rx='46' ry='11' stroke-width='1.5' stroke-opacity='0.34'/%3E%3Cellipse cx='145' cy='54' rx='24' ry='5' stroke-width='1.2' stroke-opacity='0.3'/%3E%3C/g%3E%3Cg fill='none' stroke='%238c5832' stroke-opacity='0.24'%3E%3Cpath d='M-20,25 Q90,11 190,29 T380,23' stroke-width='1.2'/%3E%3Cpath d='M-20,59 Q80,77 200,55 T380,63' stroke-width='1.4'/%3E%3Cpath d='M-20,99 Q95,85 220,101 T380,95' stroke-width='1.2'/%3E%3C/g%3E%3C/svg%3E");
-background-size: 100% 100%, 360px 120px;
-background-repeat: no-repeat, repeat;
-border-bottom: 1.5px solid #241309;
-box-shadow: 0 3px 10px rgba(28, 15, 7, 0.28);
+linear-gradient(180deg, #473022 0%, #342116 100%);
+box-shadow: 0 4px 14px rgba(24, 14, 8, 0.22);
 }
 
-/* 四角い紙の付箋（角丸なし・紙の折れ影風） */
+/* 四角いリアル付箋カードの質感とシャドウ */
 .sticky-note {
-border-radius: 2px;
 position: relative;
-box-shadow: 0 3px 6px rgba(15, 23, 42, 0.08), 0 1px 2px rgba(15, 23, 42, 0.05);
-transition: transform 0.14s ease, box-shadow 0.14s ease;
+border-radius: 3px 10px 4px 3px;
+border-left-width: 7px !important;
+transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.18s ease;
+box-shadow:
+0 6px 14px -4px rgba(15, 23, 42, 0.13),
+0 2px 4px -1px rgba(15, 23, 42, 0.06);
+}
+
+.sticky-note::after {
+content: '';
+position: absolute;
+bottom: 2px;
+right: 6px;
+width: 34%;
+height: 10px;
+background: rgba(15, 23, 42, 0.09);
+transform: rotate(1.8deg);
+filter: blur(3px);
+z-index: -1;
+pointer-events: none;
 }
 
 .sticky-note:active {
-transform: scale(0.99);
+transform: scale(0.992);
 }
 
+/* 付箋のカラーバリエーション（4色パステル＋左糊付けカラー） */
 .note-yellow {
-background-color: #fef9c3;
-border-left: 4px solid #eab308;
+background: linear-gradient(135deg, #fef9c3 0%, #fef08a 100%);
+border: 1px solid rgba(234, 179, 8, 0.45);
+border-left-color: #eab308 !important;
 }
 
 .note-blue {
-background-color: #dbeafe;
-border-left: 4px solid #3b82f6;
+background: linear-gradient(135deg, #e0f2fe 0%, #dbeafe 100%);
+border: 1px solid rgba(59, 130, 246, 0.4);
+border-left-color: #3b82f6 !important;
 }
 
 .note-pink {
-background-color: #fce7f3;
-border-left: 4px solid #ec4899;
+background: linear-gradient(135deg, #fce7f3 0%, #fbcfe8 100%);
+border: 1px solid rgba(236, 72, 153, 0.4);
+border-left-color: #ec4899 !important;
 }
 
 .note-green {
-background-color: #dcfce7;
-border-left: 4px solid #22c55e;
+background: linear-gradient(135deg, #dcfce7 0%, #bbf7d0 100%);
+border: 1px solid rgba(34, 197, 94, 0.42);
+border-left-color: #22c55e !important;
 }
 
-/* 「済」スタンプ（未完了・完了） */
-.stamp-inactive {
-border: 2px dashed #cbd5e1;
-color: #cbd5e1;
-background-color: rgba(255, 255, 255, 0.45);
-transition: all 0.18s ease;
+/* 「済」ハンコのアニメーション＆インク質感 */
+@keyframes stampHit {
+0% {
+opacity: 0;
+transform: scale(1.65) rotate(-18deg);
+}
+60% {
+opacity: 1;
+transform: scale(0.92) rotate(-7deg);
+}
+100% {
+opacity: 1;
+transform: scale(1) rotate(-8deg);
+}
 }
 
 .stamp-active {
-font-family: 'M PLUS Rounded 1c', sans-serif;
-border: 2.5px solid #e11d48;
-color: #e11d48;
-background-color: rgba(255, 241, 242, 0.88);
-box-shadow: inset 0 0 0 1.5px rgba(225, 29, 72, 0.25), 0 2px 5px rgba(225, 29, 72, 0.18);
-transform: rotate(-10deg);
-transition: all 0.2s cubic-bezier(0.34, 1.56, 0.64, 1);
+animation: stampHit 0.26s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+border: 2.5px solid #ef4444;
+color: #ef4444;
+background-color: rgba(255, 255, 255, 0.72);
+box-shadow: inset 0 0 0 1px rgba(239, 68, 68, 0.15);
+}
+
+.stamp-inactive {
+border: 1.5px dashed rgba(148, 163, 184, 0.65);
+color: rgba(148, 163, 184, 0.5);
+background-color: rgba(255, 255, 255, 0.45);
+transition: all 0.15s ease;
+}
+
+.stamp-inactive:hover {
+border-color: rgba(239, 68, 68, 0.5);
+color: rgba(239, 68, 68, 0.55);
+background-color: rgba(255, 255, 255, 0.85);
+}
+
+/* 長押しドラッグ中のボードアイテム */
+.board-dragging {
+opacity: 0.94;
+transform: scale(1.03);
+box-shadow: 0 14px 28px -6px rgba(15, 23, 42, 0.22);
+border-color: #d97706 !important;
+background-color: #fffbeb !important;
+z-index: 30;
 }
 
 /* モーダルアニメーション */
-.modal-backdrop {
-animation: fadeIn 0.16s ease-out;
-}
-
-.modal-panel {
-animation: popUp 0.2s cubic-bezier(0.16, 1, 0.3, 1);
-}
-
 @keyframes fadeIn {
 from { opacity: 0; }
 to { opacity: 1; }
 }
 
-@keyframes popUp {
-from { opacity: 0; transform: scale(0.95) translateY(8px); }
-to { opacity: 1; transform: scale(1) translateY(0); }
+@keyframes slideUp {
+from { opacity: 0; transform: translateY(16px) scale(0.98); }
+to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.modal-backdrop {
+animation: fadeIn 0.18s ease-out forwards;
+}
+
+.modal-panel {
+animation: slideUp 0.22s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* カスタムスクロールバー */
+::-webkit-scrollbar {
+width: 5px;
+height: 5px;
+}
+
+::-webkit-scrollbar-track {
+background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+background: rgba(148, 163, 184, 0.4);
+border-radius: 9999px;
 }
