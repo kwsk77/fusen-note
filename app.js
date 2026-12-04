@@ -516,7 +516,16 @@ function getActiveBoard() {
 }
 
 function getBoardSchedules() {
-  return schedules.filter(s => s.boardId === activeBoardId);
+  const myUid = currentUser?.uid || '';
+  return schedules.filter(s => {
+    if (s.boardId !== activeBoardId) return false;
+    // 「自分用」ボードの予定は、自分のアカウント(ownerUid)のものだけを表示（完全プライベート分離）
+    if (activeBoardId === 'board_personal') {
+      if (s.ownerUid && myUid && s.ownerUid !== myUid) return false;
+      if (!s.ownerUid && s.createdBy && s.createdBy !== getCurrentUserName()) return false;
+    }
+    return true;
+  });
 }
 
 function getCurrentUserName() {
@@ -527,6 +536,22 @@ function syncProfileNameIntoBoards(newName) {
   const oldMeNames = new Set(['あなた']);
   const myUid = currentUser?.uid || '';
   boards.forEach(b => {
+    // 個人用ボードに他人が混入していた場合は自分だけに戻す
+    if (b.isPersonal || b.id === 'board_personal') {
+      b.isPersonal = true;
+      b.members = [
+        {
+          id: myUid || 'p1',
+          uid: myUid,
+          name: newName,
+          role: '自分専用',
+          color: userProfile.color || 'bg-amber-500',
+          online: true,
+          isMe: true
+        }
+      ];
+      return;
+    }
     b.members.forEach(m => {
       if (m.isMe || (myUid && m.uid === myUid)) {
         oldMeNames.add(m.name);
@@ -1542,10 +1567,18 @@ function setAggregatedFilter(mode) {
 function renderAggregatedContent() {
   const container = document.getElementById('aggregatedContentList');
   const meName = getCurrentUserName();
+  const myUid = currentUser?.uid || '';
 
   const sectionsHtml = boards.map(board => {
     let items = schedules
-      .filter(s => s.boardId === board.id && s.date >= TODAY_STR)
+      .filter(s => {
+        if (s.boardId !== board.id || s.date < TODAY_STR) return false;
+        if (board.isPersonal || board.id === 'board_personal') {
+          if (s.ownerUid && myUid && s.ownerUid !== myUid) return false;
+          if (!s.ownerUid && s.createdBy && s.createdBy !== meName) return false;
+        }
+        return true;
+      })
       .sort((a, b) => a.date.localeCompare(b.date));
 
     if (aggregatedFilter === 'mine') {
@@ -2217,11 +2250,13 @@ function handleNewScheduleSubmit(event) {
   const baseDate = document.getElementById('addDateInput').value || TODAY_STR;
   const isRepeat = document.getElementById('addRepeatCheckbox').checked;
   const creatorName = getCurrentUserName();
+  const ownerUid = currentUser?.uid || '';
 
   if (!isRepeat) {
     const newItem = {
       id: 'sch_' + Date.now(),
       boardId: activeBoardId,
+      ownerUid,
       title,
       date: baseDate,
       color,
@@ -2262,6 +2297,7 @@ function handleNewScheduleSubmit(event) {
       const newItem = {
         id: `sch_${Date.now()}_${idx}`,
         boardId: activeBoardId,
+        ownerUid,
         title,
         date: dStr,
         color,
