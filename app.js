@@ -719,6 +719,10 @@ function getSortedTodayItems() {
 }
 
 function activateNoteFloatingDrag(index, clientY) {
+  // 既に残っている古いフローティング要素があれば確実に全削除
+  document.querySelectorAll('.floating-sticky-clone').forEach(el => el.remove());
+  floatingNoteEl = null;
+
   const container = document.getElementById('todayStickyList');
   if (!container) return;
   const cards = container.querySelectorAll('[data-note-index]');
@@ -733,6 +737,7 @@ function activateNoteFloatingDrag(index, clientY) {
   // 指に吸い付くフローティング付箋を生成
   const clone = targetCard.cloneNode(true);
   clone.removeAttribute('data-note-index');
+  clone.classList.add('floating-sticky-clone');
   clone.style.position = 'fixed';
   clone.style.left = `${noteCardLeft}px`;
   clone.style.top = `${rect.top}px`;
@@ -749,10 +754,119 @@ function activateNoteFloatingDrag(index, clientY) {
   noteSuppressNextClick = true;
   dragNoteIndex = index;
 
+  container.style.touchAction = 'none';
   document.body.style.overflow = 'hidden';
-  document.documentElement.style.overflow = 'hidden';
   if (navigator.vibrate) navigator.vibrate(30);
   renderHomeView();
+}
+
+function startNoteTouchLongPress(index, event) {
+  if (isDraggingNote) {
+    forceResetNoteDrag(false);
+    return;
+  }
+  if (!event.touches || event.touches.length !== 1) return;
+  cancelNoteLongPress();
+
+  const touch = event.touches[0];
+  noteStartX = touch.clientX;
+  noteStartY = touch.clientY;
+
+  noteLongPressTimer = setTimeout(() => {
+    activateNoteFloatingDrag(index, noteStartY);
+  }, 240);
+}
+
+function startNoteMouseLongPress(index, event) {
+  if (event.button !== 0) return;
+  if (isDraggingNote) {
+    forceResetNoteDrag(false);
+    return;
+  }
+  cancelNoteLongPress();
+
+  noteStartX = event.clientX;
+  noteStartY = event.clientY;
+
+  noteLongPressTimer = setTimeout(() => {
+    activateNoteFloatingDrag(index, noteStartY);
+  }, 240);
+}
+
+function updateNoteFloatingPosition(clientX, clientY) {
+  // 長押し待機中に指が大きく動いたら通常スクロールとみなしてキャンセル
+  if (!isDraggingNote && noteLongPressTimer) {
+    if (Math.hypot(clientX - noteStartX, clientY - noteStartY) > 12) {
+      cancelNoteLongPress();
+    }
+    return;
+  }
+
+  if (!isDraggingNote || dragNoteIndex === null) return;
+
+  if (floatingNoteEl) {
+    floatingNoteEl.style.top = `${clientY - noteGrabOffsetY}px`;
+  }
+
+  const container = document.getElementById('todayStickyList');
+  if (!container) return;
+
+  const cards = Array.from(container.querySelectorAll('[data-note-index]'));
+  const items = getSortedTodayItems();
+
+  for (let i = 0; i < cards.length; i++) {
+    if (i === dragNoteIndex) continue;
+    const rect = cards[i].getBoundingClientRect();
+    const midY = rect.top + rect.height / 2;
+
+    if ((i < dragNoteIndex && clientY < midY) || (i > dragNoteIndex && clientY > midY)) {
+      const moved = items.splice(dragNoteIndex, 1)[0];
+      items.splice(i, 0, moved);
+      items.forEach((item, idx) => {
+        item.order = idx;
+      });
+      dragNoteIndex = i;
+      renderHomeView();
+      if (navigator.vibrate) navigator.vibrate(15);
+      break;
+    }
+  }
+}
+
+function forceResetNoteDrag(shouldSave = true) {
+  cancelNoteLongPress();
+
+  const container = document.getElementById('todayStickyList');
+  if (container) container.style.touchAction = '';
+  document.body.style.overflow = '';
+  document.documentElement.style.overflow = '';
+
+  // 画面上のすべてのフローティング付箋クローンを確実に削除
+  document.querySelectorAll('.floating-sticky-clone').forEach(el => el.remove());
+  floatingNoteEl = null;
+
+  if (isDraggingNote) {
+    isDraggingNote = false;
+    dragNoteIndex = null;
+
+    if (shouldSave) {
+      const items = getSortedTodayItems();
+      items.forEach((item, idx) => {
+        item.order = idx;
+        saveSingleScheduleToCloud(item);
+      });
+      showToast('付箋を貼り換えました');
+    }
+    renderHomeView();
+
+    setTimeout(() => {
+      noteSuppressNextClick = false;
+    }, 200);
+  }
+}
+
+function endNoteLongPress() {
+  forceResetNoteDrag(true);
 }
 
 function startNoteTouchLongPress(index, event) {
@@ -2314,11 +2428,51 @@ function applyDeleteFollowing() {
 window.addEventListener('touchmove', (e) => {
   if (!e.touches || e.touches.length === 0) return;
   const t = e.touches[0];
-  if (isDraggingNote) {
-    if (e.cancelable) e.preventDefault();
+  if (isDraggingNote && e.cancelable) {
+    e.preventDefault();
   }
   updateNoteFloatingPosition(t.clientX, t.clientY);
 }, { passive: false });
+
+window.addEventListener('mousemove', (e) => {
+  updateNoteFloatingPosition(e.clientX, e.clientY);
+});
+
+window.addEventListener('pointermove', (e) => {
+  handleBoardPointerMove(e);
+  if (isDraggingNote) {
+    updateNoteFloatingPosition(e.clientX, e.clientY);
+  }
+}, { passive: false });
+
+window.addEventListener('touchend', () => {
+  endBoardLongPress();
+  endNoteLongPress();
+});
+
+window.addEventListener('touchcancel', () => {
+  endBoardLongPress();
+  endNoteLongPress();
+});
+
+window.addEventListener('mouseup', () => {
+  endBoardLongPress();
+  endNoteLongPress();
+});
+
+window.addEventListener('pointerup', () => {
+  endBoardLongPress();
+  endNoteLongPress();
+});
+
+window.addEventListener('pointercancel', () => {
+  endBoardLongPress();
+  endNoteLongPress();
+});
+
+window.addEventListener('blur', () => {
+  forceResetNoteDrag(false);
+});
 
 window.addEventListener('mousemove', (e) => {
   updateNoteFloatingPosition(e.clientX, e.clientY);
