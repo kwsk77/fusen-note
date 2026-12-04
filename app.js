@@ -107,7 +107,8 @@ const INITIAL_BOARDS = [
 
 let boards = [];
 let schedules = [];
-let activeBoardId = 'board_personal';
+let defaultHomeBoardId = localStorage.getItem('fusen_default_home_board_id') || 'board_personal';
+let activeBoardId = defaultHomeBoardId;
 let currentView = 'home';
 let currentCalYear = new Date().getFullYear();
 let currentCalMonth = new Date().getMonth();
@@ -178,6 +179,14 @@ async function initFirebaseSync(inviteParam) {
           }
           if (Array.isArray(data.boards) && data.boards.length > 0) {
             boards = data.boards;
+            if (data.defaultHomeBoardId && boards.some(b => b.id === data.defaultHomeBoardId)) {
+              defaultHomeBoardId = data.defaultHomeBoardId;
+              localStorage.setItem('fusen_default_home_board_id', defaultHomeBoardId);
+              if (!window.__hasAppliedInitialHomeBoard) {
+                activeBoardId = defaultHomeBoardId;
+                window.__hasAppliedInitialHomeBoard = true;
+              }
+            }
             if (!boards.some(b => b.id === activeBoardId)) {
               activeBoardId = boards[0].id;
             }
@@ -370,7 +379,7 @@ async function saveUserSettingsToCloud() {
   if (!isCloudEnabled || !db || !currentUser) return;
   try {
     const userDocRef = doc(db, 'users', currentUser.uid);
-    await setDoc(userDocRef, { userProfile, boards }, { merge: true });
+    await setDoc(userDocRef, { userProfile, boards, defaultHomeBoardId }, { merge: true });
   } catch (e) {
     console.error('Failed to save user settings:', e);
   }
@@ -621,31 +630,31 @@ function renderHomeView() {
     }).join('');
   }
 
-  // 今後の予定リスト（直近5件・閲覧専用）
+  // 今後の予定リスト（直近4件・閲覧専用・コンパクト間隔）
   const upcomingContainer = document.getElementById('upcomingList');
   const upcomingItems = boardSchedules
     .filter(s => s.date > TODAY_STR)
     .sort((a, b) => a.date.localeCompare(b.date))
-    .slice(0, 5);
+    .slice(0, 4);
 
   if (upcomingItems.length === 0) {
     upcomingContainer.innerHTML = `
-      <div class="py-8 text-center text-xs text-slate-400">
+      <div class="py-5 text-center text-xs text-slate-400">
         今後の予定はありません
       </div>
     `;
   } else {
     upcomingContainer.innerHTML = upcomingItems.map(item => `
-      <div class="py-3.5 first:pt-1 last:pb-1 select-none">
-        <div class="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-200/90">
-          <span class="text-[15px] font-bold text-slate-700 tracking-wide">${formatShortMonthDay(item.date)}</span>
-          <div class="flex items-center gap-2 text-[11px]">
+      <div class="py-2 first:pt-0.5 last:pb-0.5 select-none">
+        <div class="flex items-center justify-between gap-2 pb-1 border-b border-slate-200/80">
+          <span class="text-[14px] font-bold text-slate-700 tracking-wide">${formatShortMonthDay(item.date)}</span>
+          <div class="flex items-center gap-1.5 text-[11px]">
             ${item.assignee ? `<span class="font-bold text-slate-600 bg-slate-100 px-2 py-0.5 rounded-full">担当：${escapeHtml(item.assignee)}</span>` : ''}
             ${item.createdBy ? `<span class="text-slate-400">追加：${escapeHtml(item.createdBy)}</span>` : ''}
           </div>
         </div>
-        <div class="pt-2 flex items-center justify-between gap-2">
-          <span class="text-[14px] text-slate-600 font-medium">${escapeHtml(item.title)}</span>
+        <div class="pt-1 flex items-center justify-between gap-2">
+          <span class="text-[13.5px] text-slate-600 font-medium">${escapeHtml(item.title)}</span>
           ${item.repeatRule ? `<span class="text-[10px] text-slate-400 bg-slate-100 px-2 py-0.5 rounded-full">${escapeHtml(item.repeatRule)}</span>` : ''}
         </div>
       </div>
@@ -729,6 +738,7 @@ function renderBoardDrawerList() {
 
   container.innerHTML = boards.map((board, index) => {
     const isActive = board.id === activeBoardId;
+    const isPinnedHome = board.id === defaultHomeBoardId;
     const isDragging = isDraggingBoard && dragBoardIndex === index;
     const count = schedules.filter(s => s.boardId === board.id && s.date === TODAY_STR).length;
 
@@ -748,16 +758,30 @@ function renderBoardDrawerList() {
         <div class="flex items-center gap-2.5 min-w-0 flex-1 pointer-events-none">
           <span class="text-xl shrink-0">${board.icon || '📌'}</span>
           <div class="min-w-0">
-            <div class="flex items-center gap-1.5">
+            <div class="flex items-center gap-1.5 flex-wrap">
               <span class="text-sm font-bold text-slate-800 truncate">${escapeHtml(board.name)}</span>
+              ${isPinnedHome ? '<span class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-amber-200/80 text-amber-950">📌ホーム</span>' : ''}
               ${board.isPersonal ? '<span class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-500">個人</span>' : ''}
             </div>
             <p class="text-[11px] text-slate-400 truncate mt-0.5">${escapeHtml(board.description || '')}</p>
           </div>
         </div>
 
-        <div class="flex items-center gap-1.5 shrink-0">
-          ${count > 0 ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-sky-100 text-sky-700 pointer-events-none">今日 ${count}</span>` : ''}
+        <div class="flex items-center gap-1 shrink-0">
+          ${count > 0 ? `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-sky-100 text-sky-700 pointer-events-none">今日 ${count}</span>` : ''}
+          <button
+            type="button"
+            onpointerdown="event.stopPropagation()"
+            onclick="event.stopPropagation(); setDefaultHomeBoard('${board.id}');"
+            title="${isPinnedHome ? '起動時のホーム画面に固定中' : 'このボードを起動時のホームに固定'}"
+            class="w-7 h-7 rounded-lg flex items-center justify-center text-xs transition ${
+              isPinnedHome
+                ? 'bg-amber-400 text-white shadow-2xs'
+                : 'bg-slate-100 hover:bg-amber-100 text-slate-400 hover:text-amber-800'
+            }"
+          >
+            📌
+          </button>
           <button
             type="button"
             onpointerdown="event.stopPropagation()"
@@ -772,6 +796,17 @@ function renderBoardDrawerList() {
       </div>
     `;
   }).join('');
+}
+
+function setDefaultHomeBoard(boardId) {
+  const board = boards.find(b => b.id === boardId);
+  if (!board) return;
+
+  defaultHomeBoardId = boardId;
+  localStorage.setItem('fusen_default_home_board_id', boardId);
+  saveUserSettingsToCloud();
+  renderBoardDrawerList();
+  showToast(`起動時のホーム画面を「${board.name}」に固定しました`);
 }
 
 function openEditBoardModal(boardId) {
@@ -833,6 +868,10 @@ function deleteTargetBoard() {
 
   if (activeBoardId === id) {
     activeBoardId = boards[0].id;
+  }
+  if (defaultHomeBoardId === id) {
+    defaultHomeBoardId = boards[0].id;
+    localStorage.setItem('fusen_default_home_board_id', defaultHomeBoardId);
   }
 
   saveUserSettingsToCloud();
@@ -1898,6 +1937,7 @@ Object.assign(window, {
   closeEditBoardModal,
   saveBoardEdit,
   deleteTargetBoard,
+  setDefaultHomeBoard,
   selectBoard,
   createNewBoard,
   openProfileModal,
