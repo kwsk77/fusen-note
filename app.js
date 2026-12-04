@@ -130,11 +130,12 @@ let dragBoardIndex = null;
 let longPressTimer = null;
 let isDraggingBoard = false;
 
-// 長押し選択→タップ貼り換え用ステート（今日の付箋）
+// 左スワイプ選択→タップ貼り換え用ステート（今日の付箋）
 let selectedSwapNoteId = null;
-let noteLongPressTimer = null;
-let noteStartX = 0;
-let noteStartY = 0;
+let swipeNoteId = null;
+let swipeStartX = 0;
+let swipeStartY = 0;
+let swipeTriggered = false;
 let noteSuppressNextClick = false;
 
 // =========================================================
@@ -641,11 +642,12 @@ function renderHomeView() {
       return `
         <div
           data-note-index="${index}"
-          ontouchstart="startNoteTouchLongPress('${item.id}', event)"
-          onmousedown="startNoteMouseLongPress('${item.id}', event)"
-          oncontextmenu="return false;"
+          ontouchstart="startNoteSwipe('${item.id}', event)"
+          ontouchmove="moveNoteSwipe(event)"
+          ontouchend="endNoteSwipe()"
+          onmousedown="startNoteMouseSwipe('${item.id}', event)"
           onclick="handleNoteCardClick('${item.id}')"
-          style="-webkit-user-select: none; user-select: none; -webkit-touch-callout: none;"
+          style="-webkit-user-select: none; user-select: none;"
           class="sticky-note ${getNoteColorClass(item.color)} px-5 py-4 flex items-center justify-between gap-3 cursor-pointer select-none transition-all duration-150 ${
             isSelected
               ? 'scale-[1.03] -rotate-1 shadow-2xl ring-2 ring-amber-500 z-10'
@@ -711,7 +713,7 @@ function renderHomeView() {
 }
 
 // =========================================================
-// 今日の付箋 長押し選択 → タップで入れ替え
+// 今日の付箋 左スワイプ選択 → タップで入れ替え
 // =========================================================
 function getSortedTodayItems() {
   return getBoardSchedules()
@@ -719,60 +721,63 @@ function getSortedTodayItems() {
     .sort((a, b) => (a.order ?? 9999) - (b.order ?? 9999) || a.id.localeCompare(b.id));
 }
 
-function selectNoteForSwap(scheduleId) {
+function toggleNoteSwapSelection(scheduleId) {
   noteSuppressNextClick = true;
-  selectedSwapNoteId = scheduleId;
-  if (navigator.vibrate) navigator.vibrate(25);
-  renderHomeView();
-  showToast('入れ替えたい場所の付箋をタップしてください');
+  if (selectedSwapNoteId === scheduleId) {
+    selectedSwapNoteId = null;
+    renderHomeView();
+    showToast('移動を解除しました');
+  } else {
+    selectedSwapNoteId = scheduleId;
+    if (navigator.vibrate) navigator.vibrate(25);
+    renderHomeView();
+    showToast('移動したい場所の付箋をタップしてください');
+  }
 
   setTimeout(() => {
     noteSuppressNextClick = false;
-  }, 300);
+  }, 250);
 }
 
-function startNoteTouchLongPress(scheduleId, event) {
+function startNoteSwipe(scheduleId, event) {
   if (!event.touches || event.touches.length !== 1) return;
-  cancelNoteLongPress();
-
   const touch = event.touches[0];
-  noteStartX = touch.clientX;
-  noteStartY = touch.clientY;
-
-  noteLongPressTimer = setTimeout(() => {
-    selectNoteForSwap(scheduleId);
-  }, 280);
+  swipeNoteId = scheduleId;
+  swipeStartX = touch.clientX;
+  swipeStartY = touch.clientY;
+  swipeTriggered = false;
 }
 
-function startNoteMouseLongPress(scheduleId, event) {
+function moveNoteSwipe(event) {
+  if (!swipeNoteId || swipeTriggered || !event.touches || event.touches.length !== 1) return;
+  const touch = event.touches[0];
+  const dx = touch.clientX - swipeStartX;
+  const dy = touch.clientY - swipeStartY;
+
+  // 縦スクロールより横移動が大きく、左方向へ40px以上スワイプしたら発動
+  if (dx < -40 && Math.abs(dx) > Math.abs(dy) * 1.3) {
+    swipeTriggered = true;
+    toggleNoteSwapSelection(swipeNoteId);
+  }
+}
+
+function endNoteSwipe() {
+  swipeNoteId = null;
+  swipeTriggered = false;
+}
+
+function startNoteMouseSwipe(scheduleId, event) {
   if (event.button !== 0) return;
-  cancelNoteLongPress();
-
-  noteStartX = event.clientX;
-  noteStartY = event.clientY;
-
-  noteLongPressTimer = setTimeout(() => {
-    selectNoteForSwap(scheduleId);
-  }, 280);
-}
-
-function checkNoteLongPressCancelOnMove(clientX, clientY) {
-  if (noteLongPressTimer && Math.hypot(clientX - noteStartX, clientY - noteStartY) > 12) {
-    cancelNoteLongPress();
-  }
-}
-
-function cancelNoteLongPress() {
-  if (noteLongPressTimer) {
-    clearTimeout(noteLongPressTimer);
-    noteLongPressTimer = null;
-  }
+  swipeNoteId = scheduleId;
+  swipeStartX = event.clientX;
+  swipeStartY = event.clientY;
+  swipeTriggered = false;
 }
 
 function handleNoteCardClick(scheduleId) {
   if (noteSuppressNextClick) return;
 
-  // 長押し選択中の場合：タップした付箋と入れ替え（同じ付箋なら解除）
+  // 左スワイプ選択中の場合：タップした付箋と入れ替え（同じ付箋なら解除）
   if (selectedSwapNoteId) {
     if (selectedSwapNoteId === scheduleId) {
       selectedSwapNoteId = null;
@@ -2255,44 +2260,41 @@ function applyDeleteFollowing() {
 }
 
 // グローバルタッチ・マウス移動・解除リスナー
-window.addEventListener('touchmove', (e) => {
-  if (!e.touches || e.touches.length === 0) return;
-  const t = e.touches[0];
-  checkNoteLongPressCancelOnMove(t.clientX, t.clientY);
-}, { passive: true });
-
 window.addEventListener('mousemove', (e) => {
-  checkNoteLongPressCancelOnMove(e.clientX, e.clientY);
+  if (!swipeNoteId || swipeTriggered) return;
+  const dx = e.clientX - swipeStartX;
+  const dy = e.clientY - swipeStartY;
+  if (dx < -40 && Math.abs(dx) > Math.abs(dy) * 1.3) {
+    swipeTriggered = true;
+    toggleNoteSwapSelection(swipeNoteId);
+  }
 });
 
 window.addEventListener('pointermove', (e) => {
   handleBoardPointerMove(e);
-  checkNoteLongPressCancelOnMove(e.clientX, e.clientY);
 });
 
 window.addEventListener('touchend', () => {
   endBoardLongPress();
-  cancelNoteLongPress();
+  endNoteSwipe();
 });
 
 window.addEventListener('touchcancel', () => {
   endBoardLongPress();
-  cancelNoteLongPress();
+  endNoteSwipe();
 });
 
 window.addEventListener('mouseup', () => {
   endBoardLongPress();
-  cancelNoteLongPress();
+  endNoteSwipe();
 });
 
 window.addEventListener('pointerup', () => {
   endBoardLongPress();
-  cancelNoteLongPress();
 });
 
 window.addEventListener('pointercancel', () => {
   endBoardLongPress();
-  cancelNoteLongPress();
 });
 
 // HTMLのinlineイベントハンドラからモジュール関数を参照できるよう公開
@@ -2308,8 +2310,10 @@ Object.assign(window, {
   closeBoardDrawer,
   startBoardLongPress,
   handleBoardCardClick,
-  startNoteTouchLongPress,
-  startNoteMouseLongPress,
+  startNoteSwipe,
+  moveNoteSwipe,
+  endNoteSwipe,
+  startNoteMouseSwipe,
   handleNoteCardClick,
   openEditBoardModal,
   closeEditBoardModal,
