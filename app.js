@@ -631,7 +631,7 @@ function renderHomeView() {
 
       const dragStyle = isDragging
         ? `transform: translateY(${noteCurrentOffsetY}px) scale(1.04) rotate(-1.5deg); z-index: 30; touch-action: none;`
-        : `transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.18s ease;`;
+        : `transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.18s ease; touch-action: pan-y;`;
 
       return `
         <div
@@ -721,15 +721,19 @@ function startNoteLongPress(index, event) {
     dragNoteIndex = index;
     noteCurrentOffsetY = 0;
     document.body.style.overflow = 'hidden';
+    document.documentElement.style.overflow = 'hidden';
     if (navigator.vibrate) navigator.vibrate(25);
     renderHomeView();
   }, 240);
 }
 
 function handleNotePointerMove(event) {
+  const clientX = event.touches ? event.touches[0].clientX : event.clientX;
+  const clientY = event.touches ? event.touches[0].clientY : event.clientY;
+
   // 長押し待機中に大きく指が動いた場合（通常スクロール）は長押しを解除
   if (!isDraggingNote && noteLongPressTimer) {
-    const moveDist = Math.hypot(event.clientX - noteStartX, event.clientY - noteStartY);
+    const moveDist = Math.hypot(clientX - noteStartX, clientY - noteStartY);
     if (moveDist > 12) {
       cancelNoteLongPress();
     }
@@ -737,7 +741,7 @@ function handleNotePointerMove(event) {
   }
 
   if (!isDraggingNote || dragNoteIndex === null) return;
-  event.preventDefault();
+  if (event.cancelable) event.preventDefault();
 
   const container = document.getElementById('todayStickyList');
   if (!container) return;
@@ -747,7 +751,7 @@ function handleNotePointerMove(event) {
   if (!activeCard) return;
 
   // 指の移動量に合わせて浮かんだ付箋を追従させる
-  noteCurrentOffsetY = event.clientY - noteStartY;
+  noteCurrentOffsetY = clientY - noteStartY;
   activeCard.style.transform = `translateY(${noteCurrentOffsetY}px) scale(1.04) rotate(-1.5deg)`;
 
   // 他の付箋の中央ラインを越えたらスーッと入れ替え
@@ -757,7 +761,7 @@ function handleNotePointerMove(event) {
     const rect = cards[i].getBoundingClientRect();
     const midY = rect.top + rect.height / 2;
 
-    if ((i < dragNoteIndex && event.clientY < midY) || (i > dragNoteIndex && event.clientY > midY)) {
+    if ((i < dragNoteIndex && clientY < midY) || (i > dragNoteIndex && clientY > midY)) {
       const oldTop = activeCard.getBoundingClientRect().top;
 
       const moved = items.splice(dragNoteIndex, 1)[0];
@@ -775,7 +779,7 @@ function handleNotePointerMove(event) {
         const newBaseTop = newCard.getBoundingClientRect().top - noteCurrentOffsetY;
         const delta = oldTop - newBaseTop;
         noteStartY -= (delta - noteCurrentOffsetY);
-        noteCurrentOffsetY = event.clientY - noteStartY;
+        noteCurrentOffsetY = clientY - noteStartY;
         newCard.style.transform = `translateY(${noteCurrentOffsetY}px) scale(1.04) rotate(-1.5deg)`;
       }
       if (navigator.vibrate) navigator.vibrate(12);
@@ -786,6 +790,7 @@ function handleNotePointerMove(event) {
 
 function endNoteLongPress() {
   document.body.style.overflow = '';
+  document.documentElement.style.overflow = '';
   if (isDraggingNote) {
     isDraggingNote = false;
     dragNoteIndex = null;
@@ -2247,36 +2252,36 @@ function applyDeleteSingle() {
   closeEditModal();
   renderHomeView();
   if (currentView === 'calendar') renderCalendarView();
-  showToast('予定を削除しました');
-}
+// グローバルポインター・タッチ移動・解除リスナー（スマホでのスクロール干渉完全防止）
+window.addEventListener('touchmove', (e) => {
+  if (isDraggingNote || isDraggingBoard) {
+    if (e.cancelable) e.preventDefault();
+    handleNotePointerMove(e);
+  }
+}, { passive: false });
 
-function applyDeleteFollowing() {
-  const id = document.getElementById('editScheduleId').value;
-  const target = schedules.find(s => s.id === id);
-  if (!target || !target.seriesId) return;
-
-  const toDelete = schedules.filter(s => s.seriesId === target.seriesId && s.date >= target.date);
-  toDelete.forEach(s => deleteSingleScheduleFromCloud(s.id));
-  schedules = schedules.filter(s => !(s.seriesId === target.seriesId && s.date >= target.date));
-
-  closeEditModal();
-  renderHomeView();
-  if (currentView === 'calendar') renderCalendarView();
-  showToast('これ以降の繰り返し予定をすべて削除しました');
-}
-
-// グローバルポインター移動・解除リスナー（長押し並び替え用）
 window.addEventListener('pointermove', (e) => {
   handleBoardPointerMove(e);
   handleNotePointerMove(e);
 }, { passive: false });
+
+window.addEventListener('touchend', () => {
+  endBoardLongPress();
+  endNoteLongPress();
+});
+
 window.addEventListener('pointerup', () => {
   endBoardLongPress();
   endNoteLongPress();
 });
+
 window.addEventListener('pointercancel', () => {
-  endBoardLongPress();
-  endNoteLongPress();
+  if (!isDraggingNote) {
+    cancelNoteLongPress();
+  }
+  if (!isDraggingBoard) {
+    cancelBoardLongPress();
+  }
 });
 
 // HTMLのinlineイベントハンドラからモジュール関数を参照できるよう公開
@@ -2356,5 +2361,6 @@ Object.assign(window, {
   applyDeleteFollowing,
   TODAY_STR
 });
+}
 
 window.addEventListener('DOMContentLoaded', initApp);
