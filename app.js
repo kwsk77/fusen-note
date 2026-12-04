@@ -6,6 +6,8 @@ import { getAnalytics } from "https://www.gstatic.com/firebasejs/11.6.1/firebase
 import {
   getAuth,
   onAuthStateChanged,
+  setPersistence,
+  browserLocalPersistence,
   signInAnonymously,
   GoogleAuthProvider,
   signInWithPopup,
@@ -13,7 +15,7 @@ import {
   signInWithEmailAndPassword,
   signOut
 } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
-import { getFirestore, doc, setDoc, onSnapshot, collection } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+import { getFirestore, doc, setDoc, getDoc, getDocs, query, where, onSnapshot, collection } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 
 // Firebase設定（yotei-88e88）
 const firebaseConfig = {
@@ -32,6 +34,7 @@ let currentUser = null;
 let isCloudEnabled = false;
 let unsubscribeUserDoc = null;
 let unsubscribeSchedules = null;
+let unsubscribeSharedBoards = new Map();
 let authMode = 'signup';
 
 // =========================================================
@@ -171,12 +174,17 @@ async function initFirebaseSync(inviteParam) {
     db = getFirestore(app);
     auth = getAuth(app);
 
+    // 一度ログインしたらアプリを閉じてもログイン状態を永続保持する
+    await setPersistence(auth, browserLocalPersistence);
+
     onAuthStateChanged(auth, (user) => {
       if (!user) {
         currentUser = null;
         isCloudEnabled = false;
         if (unsubscribeUserDoc) unsubscribeUserDoc();
         if (unsubscribeSchedules) unsubscribeSchedules();
+        unsubscribeSharedBoards.forEach(unsub => unsub());
+        unsubscribeSharedBoards.clear();
         openAuthScreen();
         return;
       }
@@ -189,7 +197,7 @@ async function initFirebaseSync(inviteParam) {
       // ユーザー設定＆参加ボード一覧を購読
       if (unsubscribeUserDoc) unsubscribeUserDoc();
       const userDocRef = doc(db, 'users', user.uid);
-      unsubscribeUserDoc = onSnapshot(userDocRef, (snap) => {
+      unsubscribeUserDoc = onSnapshot(userDocRef, async (snap) => {
         if (snap.exists()) {
           const data = snap.data();
           if (data.userProfile) {
@@ -214,6 +222,7 @@ async function initFirebaseSync(inviteParam) {
               activeBoardId = boards[0].id;
             }
           }
+          syncSharedBoardsListeners();
           renderBoardHeaderBadges();
           renderHomeView();
           if (currentView === 'calendar') renderCalendarView();
@@ -228,15 +237,13 @@ async function initFirebaseSync(inviteParam) {
             userProfile.name = user.displayName;
             syncProfileNameIntoBoards(user.displayName);
           }
-          saveUserSettingsToCloud();
+          await saveUserSettingsToCloud();
+          syncSharedBoardsListeners();
         }
 
-        if (inviteParam) {
-          const joinInp = document.getElementById('joinCodeInput');
-          if (joinInp) {
-            joinInp.value = inviteParam;
-            handleJoinByCode();
-          }
+        if (inviteParam && !window.__processedInviteParam) {
+          window.__processedInviteParam = true;
+          await joinBoardByInviteCode(inviteParam);
           window.history.replaceState({}, document.title, window.location.pathname);
         }
       });
@@ -403,9 +410,81 @@ async function saveUserSettingsToCloud() {
   try {
     const userDocRef = doc(db, 'users', currentUser.uid);
     await setDoc(userDocRef, { userProfile, boards, defaultHomeBoardId, notificationSettings }, { merge: true });
+
+    // 共有ボード（個人用以外）は共通の boards コレクションにも同期して招待コード検索＆リアルタイム共有可能にする
+    for (const board of boards) {
+      if (!board.isPersonal) {
+        await saveSharedBoardToCloud(board);
+      }
+    }
   } catch (e) {
     console.error('Failed to save user settings:', e);
   }
+}
+
+async function saveSharedBoardToCloud(board) {
+  if (!isCloudEnabled || !db || !currentUser || !board || board.isPersonal) return;
+  try {
+    const boardRef = doc(db, 'boards', board.id);
+    await setDoc(boardRef, {
+      id: board.id,
+      name: board.name,
+      description: board.description || '',
+      icon: board.icon || '📝',
+      inviteCode: (board.inviteCode || '').toUpperCase(),
+      members: board.members || [],
+      updatedAt: Date.now()
+    }, { merge: true });
+  } catch (e) {
+    console.error('Failed to save shared board:', e);
+  }
+}
+
+function syncSharedBoardsListeners() {
+  if (!isCloudEnabled || !db || !currentUser) return;
+  const activeSharedIds = new Set(boards.filter(b => !b.isPersonal).map(b => b.id));
+
+  // 不要になったリスナーを解除
+  unsubscribeSharedBoards.forEach((unsub, bId) => {
+    if (!activeSharedIds.has(bId)) {
+      unsub();
+      unsubscribeSharedBoards.delete(bId);
+    }
+  });
+
+  // 参加中の共有ボードの変更（新しいメンバーの参加やボード名変更など）をリアルタイム受信
+  boards.forEach(board => {
+    if (board.isPersonal || unsubscribeSharedBoards.has(board.id)) return;
+    const boardRef = doc(db, 'boards', board.id);
+    const unsub = onSnapshot(boardRef, (snap) => {
+      if (!snap.exists()) return;
+      const remote = snap.data();
+      const idx = boards.findIndex(b => b.id === board.id);
+      if (idx === -1) return;
+
+      const local = boards[idx];
+      const remoteJson = JSON.stringify({ name: remote.name, description: remote.description, icon: remote.icon, inviteCode: remote.inviteCode, members: remote.members });
+      const localJson = JSON.stringify({ name: local.name, description: local.description, icon: local.icon, inviteCode: local.inviteCode, members: local.members });
+
+      if (remoteJson !== localJson) {
+        boards[idx] = {
+          ...local,
+          name: remote.name || local.name,
+          description: remote.description ?? local.description,
+          icon: remote.icon || local.icon,
+          inviteCode: remote.inviteCode || local.inviteCode,
+          members: Array.isArray(remote.members) ? remote.members : local.members
+        };
+        if (activeBoardId === board.id) renderBoardHeaderBadges();
+        if (!document.getElementById('boardDrawer').classList.contains('hidden')) renderBoardDrawerList();
+        if (!document.getElementById('shareModal').classList.contains('hidden') && activeBoardId === board.id) {
+          renderSharedMembersList();
+          document.getElementById('memberCountBadge').textContent = `${boards[idx].members.length}人が参加中`;
+        }
+      }
+    });
+    unsubscribeSharedBoards.set(board.id, unsub);
+  });
 }
 
 async function saveSingleScheduleToCloud(item) {
@@ -446,12 +525,14 @@ function getCurrentUserName() {
 
 function syncProfileNameIntoBoards(newName) {
   const oldMeNames = new Set(['あなた']);
+  const myUid = currentUser?.uid || '';
   boards.forEach(b => {
     b.members.forEach(m => {
-      if (m.isMe) {
+      if (m.isMe || (myUid && m.uid === myUid)) {
         oldMeNames.add(m.name);
         m.name = newName;
         m.color = userProfile.color || m.color;
+        if (myUid) m.uid = myUid;
       }
     });
   });
@@ -1277,6 +1358,7 @@ function createNewBoard() {
   }
 
   const code = 'GRP-' + Math.floor(1000 + Math.random() * 9000);
+  const myUid = currentUser?.uid || ('me_' + Date.now());
   const newBoard = {
     id: 'board_' + Date.now(),
     name,
@@ -1285,7 +1367,8 @@ function createNewBoard() {
     inviteCode: code,
     members: [
       {
-        id: 'me_' + Date.now(),
+        id: myUid,
+        uid: myUid,
         name: getCurrentUserName(),
         role: 'オーナー',
         color: userProfile.color || 'bg-amber-500',
@@ -1297,6 +1380,7 @@ function createNewBoard() {
 
   boards.push(newBoard);
   saveUserSettingsToCloud();
+  syncSharedBoardsListeners();
   nameInput.value = '';
   descInput.value = '';
   selectBoard(newBoard.id);
@@ -1531,7 +1615,21 @@ function jumpToBoardAndCheck(boardId, scheduleId) {
 function openShareModal() {
   const board = getActiveBoard();
   document.getElementById('shareModalBoardBadge').textContent = `${board.icon || '📌'} ${board.name}`;
-  document.getElementById('inviteCodeDisplay').textContent = board.inviteCode;
+
+  const personalNotice = document.getElementById('personalBoardShareNotice');
+  const inviteBox = document.getElementById('shareInviteCodeSection');
+
+  if (board.isPersonal) {
+    if (personalNotice) personalNotice.classList.remove('hidden');
+    if (inviteBox) inviteBox.classList.add('hidden');
+  } else {
+    if (personalNotice) personalNotice.classList.add('hidden');
+    if (inviteBox) inviteBox.classList.remove('hidden');
+    document.getElementById('inviteCodeDisplay').textContent = board.inviteCode;
+    // 開いたタイミングで最新の共有ボード情報をクラウドへ確実に同期
+    saveSharedBoardToCloud(board);
+  }
+
   document.getElementById('memberCountBadge').textContent = board.isPersonal ? '個人専用ボード' : `${board.members.length}人が参加中`;
   renderSharedMembersList();
   document.getElementById('shareModal').classList.remove('hidden');
@@ -1545,11 +1643,13 @@ function closeShareModal(event) {
 function renderSharedMembersList() {
   const board = getActiveBoard();
   const container = document.getElementById('sharedMembersList');
+  const myUid = currentUser?.uid || '';
 
   container.innerHTML = board.members.map(member => {
-    const avatarHtml = member.isMe && userProfile.imageUrl
+    const isThisMe = member.isMe || (myUid && member.uid === myUid);
+    const avatarHtml = isThisMe && userProfile.imageUrl
       ? `<img src="${escapeHtml(userProfile.imageUrl)}" alt="${escapeHtml(member.name)}" class="w-full h-full object-cover" />`
-      : (member.isMe && userProfile.emoji ? member.emoji : escapeHtml(member.name.slice(0, 1)));
+      : (isThisMe && userProfile.emoji ? member.emoji : escapeHtml(member.name.slice(0, 1)));
 
     return `
       <div class="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 border border-slate-200/70">
@@ -1561,12 +1661,12 @@ function renderSharedMembersList() {
           <div class="min-w-0">
             <div class="flex items-center gap-1.5">
               <span class="text-sm font-bold text-slate-800 truncate">${escapeHtml(member.name)}</span>
-              ${member.isMe ? '<span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">自分</span>' : ''}
+              ${isThisMe ? '<span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">自分</span>' : ''}
             </div>
-            <span class="text-[11px] text-slate-400">${escapeHtml(member.role)} ・ ${member.online ? 'オンライン' : 'オフライン'}</span>
+            <span class="text-[11px] text-slate-400">${escapeHtml(member.role)} ・ ${member.online ? '参加中' : 'オフライン'}</span>
           </div>
         </div>
-        ${!member.isMe && !board.isPersonal ? `
+        ${!isThisMe && !board.isPersonal ? `
           <button
             type="button"
             onclick="removeMember('${member.id}')"
@@ -1584,6 +1684,7 @@ function removeMember(memberId) {
   const board = getActiveBoard();
   board.members = board.members.filter(m => m.id !== memberId);
   saveUserSettingsToCloud();
+  saveSharedBoardToCloud(board);
   renderSharedMembersList();
   renderBoardHeaderBadges();
   document.getElementById('memberCountBadge').textContent = `${board.members.length}人が参加中`;
@@ -1592,9 +1693,11 @@ function removeMember(memberId) {
 
 function regenerateInviteCode() {
   const board = getActiveBoard();
+  if (board.isPersonal) return;
   const prefix = board.inviteCode.split('-')[0] || 'FUSEN';
   board.inviteCode = `${prefix}-${Math.floor(1000 + Math.random() * 9000)}`;
   saveUserSettingsToCloud();
+  saveSharedBoardToCloud(board);
   document.getElementById('inviteCodeDisplay').textContent = board.inviteCode;
   showToast('新しい招待コードを発行しました');
 }
@@ -1624,51 +1727,116 @@ async function copyText(text, successMsg) {
 
 function copyInviteCode() {
   const board = getActiveBoard();
-  copyText(board.inviteCode, `招待コード「${board.inviteCode}」をコピーしました`);
+  if (board.isPersonal) {
+    showToast('個人用ボードは招待できません');
+    return;
+  }
+  saveSharedBoardToCloud(board);
+  copyText(board.inviteCode, `「${board.name}」の招待コード（${board.inviteCode}）をコピーしました`);
 }
 
 function copyInviteUrl() {
   const board = getActiveBoard();
+  if (board.isPersonal) {
+    showToast('個人用ボードは招待できません');
+    return;
+  }
+  saveSharedBoardToCloud(board);
   const url = `${window.location.origin}${window.location.pathname}?invite=${board.inviteCode}`;
-  copyText(url, '招待リンクURLをコピーしました');
+  copyText(url, `「${board.name}」の招待リンクURLをコピーしました`);
 }
 
-function handleJoinByCode() {
-  const input = document.getElementById('joinCodeInput');
-  const code = input.value.trim().toUpperCase();
+async function joinBoardByInviteCode(rawCode) {
+  const code = (rawCode || '').trim().toUpperCase();
   if (!code) {
     showToast('招待コードを入力してください');
     return;
   }
 
-  const matchedBoard = boards.find(b => b.inviteCode.toUpperCase() === code);
-  if (matchedBoard) {
-    input.value = '';
-    closeShareModal();
-    selectBoard(matchedBoard.id);
+  if (code === 'SELF-0001') {
+    showToast('個人用ボードのコードでは参加できません');
     return;
   }
 
-  const board = getActiveBoard();
-  const demoNames = ['ゆい', 'ケンタ', 'おじいちゃん', '先輩'];
-  const randomName = demoNames[board.members.length % demoNames.length];
-  const colors = ['bg-emerald-500', 'bg-violet-500', 'bg-orange-500', 'bg-teal-500'];
+  // 既に自分のボード一覧にある場合はそのボードへ切り替え
+  const localMatch = boards.find(b => !b.isPersonal && (b.inviteCode || '').toUpperCase() === code);
+  if (localMatch) {
+    closeShareModal();
+    selectBoard(localMatch.id);
+    return;
+  }
 
-  board.members.push({
-    id: 'm_' + Date.now(),
-    name: `${randomName}（コード参加）`,
-    role: 'メンバー',
-    color: colors[board.members.length % colors.length],
-    online: true,
-    isMe: false
-  });
+  if (!isCloudEnabled || !db || !currentUser) {
+    showToast('クラウド接続中にお試しください');
+    return;
+  }
 
-  saveUserSettingsToCloud();
-  input.value = '';
-  renderSharedMembersList();
-  renderBoardHeaderBadges();
-  document.getElementById('memberCountBadge').textContent = `${board.members.length}人が参加中`;
-  showToast(`コード「${code}」でメンバーが参加しました！`);
+  try {
+    const q = query(collection(db, 'boards'), where('inviteCode', '==', code));
+    const snap = await getDocs(q);
+
+    if (snap.empty) {
+      showToast(`招待コード「${code}」のボードが見つかりませんでした`);
+      return;
+    }
+
+    const remoteDoc = snap.docs[0];
+    const remoteBoard = remoteDoc.data();
+    const myUid = currentUser.uid;
+    const myName = getCurrentUserName();
+
+    const members = Array.isArray(remoteBoard.members) ? [...remoteBoard.members] : [];
+    const alreadyMember = members.some(m => m.uid === myUid || m.id === myUid);
+
+    if (!alreadyMember) {
+      members.push({
+        id: myUid,
+        uid: myUid,
+        name: myName,
+        role: 'メンバー',
+        color: userProfile.color || 'bg-sky-500',
+        online: true,
+        isMe: false
+      });
+    }
+
+    const joinedBoard = {
+      id: remoteBoard.id || remoteDoc.id,
+      name: remoteBoard.name || '共有ボード',
+      description: remoteBoard.description || '招待で参加した共有ボード',
+      icon: remoteBoard.icon || '📝',
+      inviteCode: code,
+      members
+    };
+
+    // クラウド上の共有ボードのメンバーリストを更新
+    await saveSharedBoardToCloud(joinedBoard);
+
+    // 自分のボード一覧に追加して保存
+    const existingIdx = boards.findIndex(b => b.id === joinedBoard.id);
+    if (existingIdx >= 0) {
+      boards[existingIdx] = joinedBoard;
+    } else {
+      boards.push(joinedBoard);
+    }
+
+    await saveUserSettingsToCloud();
+    syncSharedBoardsListeners();
+
+    const joinInput = document.getElementById('joinCodeInput');
+    if (joinInput) joinInput.value = '';
+    closeShareModal();
+    selectBoard(joinedBoard.id);
+    showToast(`「${joinedBoard.name}」ボードに参加しました！`);
+  } catch (err) {
+    console.error('Failed to join board:', err);
+    showToast('ボードへの参加中にエラーが発生しました');
+  }
+}
+
+async function handleJoinByCode() {
+  const input = document.getElementById('joinCodeInput');
+  await joinBoardByInviteCode(input ? input.value : '');
 }
 
 // =========================================================

@@ -140,7 +140,7 @@
         <!-- 今後の予定（直近4件・閲覧専用白紙メモ） -->
         <div class="bg-white/95 rounded-[22px] shadow-sm border border-slate-200/80 px-4 py-3.5 flex flex-col">
           <div class="flex items-center justify-between mb-1.5">
-            <span class="text-xs font-bold text-slate-500">今後の予定</span>
+            <span class="text-xs font-bold text-slate-500">今後の予定（直近4件）</span>
             <button type="button" onclick="switchView('calendar')" class="text-[11px] font-bold text-sky-600 hover:underline">
               カレンダーで全件見る →
             </button>
@@ -473,7 +473,12 @@
               <div id="sharedMembersList" class="flex flex-col gap-2"></div>
             </div>
 
-            <div class="bg-amber-50/70 border border-amber-200/80 rounded-2xl p-4">
+            <div id="personalBoardShareNotice" class="hidden bg-slate-100 border border-slate-200 rounded-2xl p-4">
+              <span class="block text-xs font-bold text-slate-700 mb-1">🔒 個人専用ボードです</span>
+              <p class="text-[11px] text-slate-500 leading-relaxed">「自分用」ボードは非共有のため招待コードは発行されません。他の人と共有したい場合は、左上のメニューから「家族」「部活」または新しく作成したグループボードを選んでから招待コードを発行してください。</p>
+            </div>
+
+            <div id="shareInviteCodeSection" class="bg-amber-50/70 border border-amber-200/80 rounded-2xl p-4">
               <div class="flex items-center justify-between mb-1.5">
                 <span class="text-xs font-bold text-amber-900">このボードに招待する</span>
                 <button type="button" onclick="regenerateInviteCode()" class="text-[11px] font-semibold text-amber-700 hover:text-amber-900 underline transition">コード再発行</button>
@@ -497,9 +502,9 @@
             </div>
 
             <div class="border-t border-slate-100 pt-4">
-              <span class="block text-xs font-bold text-slate-700 mb-1.5">招待コードを入力してメンバー追加／参加</span>
+              <span class="block text-xs font-bold text-slate-700 mb-1.5">招待コードを入力して別のグループに参加</span>
               <div class="flex items-center gap-2">
-                <input type="text" id="joinCodeInput" placeholder="例：CLUB-3910" class="flex-1 px-3.5 py-2.5 rounded-xl border border-slate-300 text-slate-800 text-sm uppercase font-mono placeholder:font-sans placeholder:normal-case placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-amber-500/30 focus:border-amber-600 transition" />
+                <input type="text" id="joinCodeInput" placeholder="例：GRP-4821" class="flex-1 px-3.5 py-2.5 rounded-xl border border-slate-300 text-slate-800 text-sm uppercase font-mono placeholder:font-sans placeholder:normal-case placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-amber-500/30 focus:border-amber-600 transition" />
                 <button type="button" onclick="handleJoinByCode()" class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-95 text-white text-xs font-bold transition shrink-0">
                   参加する
                 </button>
