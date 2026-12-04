@@ -1326,7 +1326,7 @@ function openTaskCheckModal(scheduleId) {
   if (!item) return;
 
   activeTaskCheckScheduleId = scheduleId;
-  document.getElementById('taskCheckSubtitle').textContent = item.title;
+  document.getElementById('taskCheckTitle').textContent = item.title;
 
   const metaParts = [];
   metaParts.push(`担当：${item.assignee || '指定なし'}`);
