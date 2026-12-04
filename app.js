@@ -755,7 +755,7 @@ function moveNoteSwipe(event) {
   const dx = touch.clientX - swipeStartX;
   const dy = touch.clientY - swipeStartY;
 
-  // スワイプ中に指の動きに合わせて付箋を少し左へ追従させる
+  // スワイプ中に指の動きに合わせて付箋を少し左へ追従させる（未選択時）
   if (dx < 0 && Math.abs(dx) > Math.abs(dy)) {
     const cardEl = document.getElementById(`note-card-${swipeNoteId}`);
     if (cardEl && selectedSwapNoteId !== swipeNoteId) {
@@ -764,10 +764,24 @@ function moveNoteSwipe(event) {
     }
   }
 
-  // 縦スクロールより横移動が大きく、左方向へ40px以上スワイプしたら発動
-  if (dx < -40 && Math.abs(dx) > Math.abs(dy) * 1.3) {
+  // 未選択の付箋を左方向へ40px以上スワイプしたら移動選択を発動
+  if (selectedSwapNoteId !== swipeNoteId && dx < -40 && Math.abs(dx) > Math.abs(dy) * 1.3) {
     swipeTriggered = true;
     toggleNoteSwapSelection(swipeNoteId);
+    return;
+  }
+
+  // 左スワイプで選択済みの付箋を右方向へ35px以上スワイプしたら元に戻してキャンセル
+  if (selectedSwapNoteId === swipeNoteId && dx > 35 && Math.abs(dx) > Math.abs(dy) * 1.3) {
+    swipeTriggered = true;
+    noteSuppressNextClick = true;
+    selectedSwapNoteId = null;
+    if (navigator.vibrate) navigator.vibrate(15);
+    renderHomeView();
+    showToast('移動をキャンセルしました');
+    setTimeout(() => {
+      noteSuppressNextClick = false;
+    }, 250);
   }
 }
 
@@ -2278,9 +2292,18 @@ window.addEventListener('mousemove', (e) => {
   if (!swipeNoteId || swipeTriggered) return;
   const dx = e.clientX - swipeStartX;
   const dy = e.clientY - swipeStartY;
-  if (dx < -40 && Math.abs(dx) > Math.abs(dy) * 1.3) {
+  if (selectedSwapNoteId !== swipeNoteId && dx < -40 && Math.abs(dx) > Math.abs(dy) * 1.3) {
     swipeTriggered = true;
     toggleNoteSwapSelection(swipeNoteId);
+  } else if (selectedSwapNoteId === swipeNoteId && dx > 35 && Math.abs(dx) > Math.abs(dy) * 1.3) {
+    swipeTriggered = true;
+    noteSuppressNextClick = true;
+    selectedSwapNoteId = null;
+    renderHomeView();
+    showToast('移動をキャンセルしました');
+    setTimeout(() => {
+      noteSuppressNextClick = false;
+    }, 250);
   }
 });
 
