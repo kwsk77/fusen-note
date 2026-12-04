@@ -641,6 +641,7 @@ function renderHomeView() {
 
       return `
         <div
+          id="note-card-${item.id}"
           data-note-index="${index}"
           ontouchstart="startNoteSwipe('${item.id}', event)"
           ontouchmove="moveNoteSwipe(event)"
@@ -650,7 +651,7 @@ function renderHomeView() {
           style="-webkit-user-select: none; user-select: none;"
           class="sticky-note ${getNoteColorClass(item.color)} px-5 py-4 flex items-center justify-between gap-3 cursor-pointer select-none transition-all duration-150 ${
             isSelected
-              ? 'scale-[1.03] -rotate-1 shadow-2xl ring-2 ring-amber-500 z-10'
+              ? '-translate-x-4 -rotate-1 shadow-xl ring-2 ring-amber-500 z-10'
               : isSwapTarget
                 ? 'ring-2 ring-dashed ring-amber-400/80 opacity-95'
                 : ''
@@ -754,6 +755,15 @@ function moveNoteSwipe(event) {
   const dx = touch.clientX - swipeStartX;
   const dy = touch.clientY - swipeStartY;
 
+  // スワイプ中に指の動きに合わせて付箋を少し左へ追従させる
+  if (dx < 0 && Math.abs(dx) > Math.abs(dy)) {
+    const cardEl = document.getElementById(`note-card-${swipeNoteId}`);
+    if (cardEl && selectedSwapNoteId !== swipeNoteId) {
+      const clampedDx = Math.max(-28, dx * 0.5);
+      cardEl.style.transform = `translateX(${clampedDx}px)`;
+    }
+  }
+
   // 縦スクロールより横移動が大きく、左方向へ40px以上スワイプしたら発動
   if (dx < -40 && Math.abs(dx) > Math.abs(dy) * 1.3) {
     swipeTriggered = true;
@@ -762,6 +772,10 @@ function moveNoteSwipe(event) {
 }
 
 function endNoteSwipe() {
+  if (swipeNoteId && !swipeTriggered) {
+    const cardEl = document.getElementById(`note-card-${swipeNoteId}`);
+    if (cardEl) cardEl.style.transform = '';
+  }
   swipeNoteId = null;
   swipeTriggered = false;
 }
